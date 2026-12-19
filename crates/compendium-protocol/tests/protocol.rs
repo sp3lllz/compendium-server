@@ -95,3 +95,20 @@ fn hlc_is_monotonic() {
     let r = h(500, 4, 2);
     assert!(Hlc::observe(a, r, 100, 1) > r);
 }
+
+#[test]
+fn device_signatures() {
+    use compendium_protocol::device::*;
+    let k = DeviceKey::generate().unwrap();
+    let msg = auth_message("dev1", b"nonce-bytes");
+    let sig = k.sign(&msg);
+    assert!(verify(&k.public(), &msg, &sig));
+    assert!(!verify(&k.public(), &auth_message("dev2", b"nonce-bytes"), &sig), "bound to device id");
+    assert!(!verify(&k.public(), &auth_message("dev1", b"other"), &sig), "bound to nonce");
+    let other = DeviceKey::generate().unwrap();
+    assert!(!verify(&other.public(), &msg, &sig));
+    assert!(!verify(&[0u8; 32], &msg, &sig));
+    assert_eq!(DeviceKey::from_bytes(k.to_bytes()).public(), k.public());
+    assert_eq!(blob_id(b"abc").len(), 64);
+    assert_ne!(blob_id(b"abc"), blob_id(b"abd"));
+}

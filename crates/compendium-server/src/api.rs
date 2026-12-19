@@ -1,0 +1,257 @@
+use crate::store::{PutOutcome, Store};
+use axum::{
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{sse::{Event, Sse}, IntoResponse, Response},
+    routing::{delete, get, post, put},
+    Json, Router,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use compendium_protocol::{device, wire::*};
+use futures_util::{Stream, StreamExt};
+use std::{collections::HashMap, convert::Infallible, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::BroadcastStream;
+
+pub struct Config {
+    pub data_dir: PathBuf,
+    /// Enables `/v1/dev/enrol`, which skips OIDC. Never enable in production.
+    pub dev_insecure: bool,
+    pub blob_quota_bytes: i64,
+    pub max_blob_bytes: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// From OIDC sign-in: may register a device and fetch escrow, nothing else.
+    Enrol,
+    /// From a device signature: full data access.
+    Device,
+}
+
+struct Session {
+    account: String,
+    device: Option<String>,
+    scope: Scope,
+    expires: Instant,
+}
+
+pub struct AppState {
+    pub store: Store,
+    pub config: Config,
+    sessions: Mutex<HashMap<String, Session>>,
+    challenges: Mutex<HashMap<String, (Vec<u8>, Instant)>>,
+    events: Mutex<HashMap<String, broadcast::Sender<u64>>>,
+}
+
+impl AppState {
+    pub fn new(store: Store, config: Config) -> Arc<AppState> {
+        Arc::new(AppState { store, config, sessions: Default::default(), challenges: Default::default(), events: Default::default() })
+    }
+
+    /// Mints a short-lived enrolment token for an account (called after a successful OIDC login).
+    pub fn enrol_token(&self, issuer: &str, sub: &str) -> Result<String, ApiError> {
+        let account = self.store.upsert_account(issuer, sub).map_err(ApiError::db)?;
+        Ok(self.new_session(account, None, Scope::Enrol, Duration::from_secs(600)))
+    }
+
+    fn new_session(&self, account: String, device: Option<String>, scope: Scope, ttl: Duration) -> String {
+        let mut b = [0u8; 32];
+        getrandom::getrandom(&mut b).expect("rng");
+        let token = URL_SAFE_NO_PAD.encode(b);
+        let mut s = self.sessions.lock().unwrap();
+        s.retain(|_, v| v.expires > Instant::now());
+        s.insert(token.clone(), Session { account, device, scope, expires: Instant::now() + ttl });
+        token
+    }
+
+    fn sender(&self, account: &str) -> broadcast::Sender<u64> {
+        self.events.lock().unwrap().entry(account.to_string()).or_insert_with(|| broadcast::channel(64).0).clone()
+    }
+
+    fn blob_path(&self, account: &str, id: &str) -> PathBuf {
+        self.config.data_dir.join("blobs").join(account).join(id)
+    }
+}
+
+pub struct ApiError(StatusCode, String);
+impl ApiError {
+    fn db(e: rusqlite::Error) -> Self {
+        tracing::error!("database error: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    }
+    fn io(e: std::io::Error) -> Self {
+        tracing::error!("io error: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    }
+    fn bad(m: &str) -> Self { ApiError(StatusCode::BAD_REQUEST, m.into()) }
+    fn unauth() -> Self { ApiError(StatusCode::UNAUTHORIZED, "unauthorized".into()) }
+}
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response()
+    }
+}
+type Res<T> = Result<T, ApiError>;
+type St = State<Arc<AppState>>;
+
+struct Auth {
+    account: String,
+    device: Option<String>,
+}
+
+fn auth(st: &AppState, h: &HeaderMap, want: Scope) -> Res<Auth> {
+    let tok = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).ok_or_else(ApiError::unauth)?;
+    let mut sessions = st.sessions.lock().unwrap();
+    let s = sessions.get(tok).ok_or_else(ApiError::unauth)?;
+    if s.expires <= Instant::now() || s.scope != want { return Err(ApiError::unauth()); }
+    let (account, device) = (s.account.clone(), s.device.clone());
+    drop(sessions);
+    // A revoked device loses access immediately, even with an unexpired token.
+    if let Some(d) = &device {
+        if !st.store.device_active(&account, d).map_err(ApiError::db)? { return Err(ApiError::unauth()); }
+        let _ = st.store.touch_device(d);
+    }
+    Ok(Auth { account, device })
+}
+
+pub fn app(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/v1/dev/enrol", post(dev_enrol))
+        .route("/v1/devices", post(register_device).get(list_devices))
+        .route("/v1/devices/{id}", delete(revoke_device))
+        .route("/v1/auth/challenge", post(challenge))
+        .route("/v1/auth/token", post(token))
+        .route("/v1/escrow", get(get_escrow))
+        .route("/v1/escrow/{epoch}", put(put_escrow))
+        .route("/v1/changes", get(changes))
+        .route("/v1/records/{id}", put(put_record))
+        .route("/v1/blobs/{id}", put(put_blob).get(get_blob).head(head_blob).layer(DefaultBodyLimit::max(state.config.max_blob_bytes)))
+        .route("/v1/events", get(events))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .with_state(state)
+}
+
+#[derive(serde::Deserialize)]
+struct DevEnrol { name: String }
+
+async fn dev_enrol(State(st): St, Json(b): Json<DevEnrol>) -> Res<Json<Token>> {
+    if !st.config.dev_insecure { return Err(ApiError(StatusCode::NOT_FOUND, "not found".into())); }
+    let token = st.enrol_token("dev", &b.name)?;
+    Ok(Json(Token { token, expires_in: 600 }))
+}
+
+async fn register_device(State(st): St, h: HeaderMap, Json(b): Json<RegisterDevice>) -> Res<Json<DeviceInfo>> {
+    let a = auth(&st, &h, Scope::Enrol)?;
+    if b.public_key.len() != 32 || b.name_enc.len() > 1024 { return Err(ApiError::bad("invalid device")); }
+    Ok(Json(st.store.add_device(&a.account, &b.public_key, &b.name_enc).map_err(ApiError::db)?))
+}
+
+async fn list_devices(State(st): St, h: HeaderMap) -> Res<Json<Vec<DeviceInfo>>> {
+    let a = auth(&st, &h, Scope::Device)?;
+    Ok(Json(st.store.list_devices(&a.account).map_err(ApiError::db)?))
+}
+
+async fn revoke_device(State(st): St, h: HeaderMap, Path(id): Path<String>) -> Res<StatusCode> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if st.store.revoke_device(&a.account, &id).map_err(ApiError::db)? {
+        st.sessions.lock().unwrap().retain(|_, s| s.device.as_deref() != Some(&id));
+        Ok(StatusCode::NO_CONTENT)
+    } else { Err(ApiError(StatusCode::NOT_FOUND, "no such device".into())) }
+}
+
+async fn challenge(State(st): St, Json(b): Json<ChallengeReq>) -> Res<Json<Challenge>> {
+    let mut nonce = vec![0u8; 32];
+    getrandom::getrandom(&mut nonce).map_err(|_| ApiError::bad("rng"))?;
+    let mut c = st.challenges.lock().unwrap();
+    c.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(60));
+    if c.len() > 10_000 { return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "busy".into())); }
+    c.insert(b.device_id, (nonce.clone(), Instant::now()));
+    Ok(Json(Challenge { nonce }))
+}
+
+async fn token(State(st): St, Json(b): Json<TokenReq>) -> Res<Json<Token>> {
+    // One attempt per challenge: a wrong signature burns it.
+    let issued = st.challenges.lock().unwrap().remove(&b.device_id);
+    let (nonce, t) = issued.ok_or_else(ApiError::unauth)?;
+    if t.elapsed() > Duration::from_secs(60) || nonce != b.nonce { return Err(ApiError::unauth()); }
+    let (account, pk) = st.store.device_key(&b.device_id).map_err(ApiError::db)?.ok_or_else(ApiError::unauth)?;
+    let pk: [u8; 32] = pk.try_into().map_err(|_| ApiError::unauth())?;
+    let sig: [u8; 64] = b.signature.try_into().map_err(|_| ApiError::unauth())?;
+    if !device::verify(&pk, &device::auth_message(&b.device_id, &nonce), &sig) { return Err(ApiError::unauth()); }
+    let token = st.new_session(account, Some(b.device_id), Scope::Device, Duration::from_secs(900));
+    Ok(Json(Token { token, expires_in: 900 }))
+}
+
+async fn get_escrow(State(st): St, h: HeaderMap) -> Res<Json<Vec<Escrow>>> {
+    let a = auth(&st, &h, Scope::Enrol)?;
+    let v = st.store.get_escrow(&a.account).map_err(ApiError::db)?;
+    Ok(Json(v.into_iter().map(|(epoch, blob)| Escrow { epoch, blob }).collect()))
+}
+
+async fn put_escrow(State(st): St, h: HeaderMap, Path(epoch): Path<u32>, Json(b): Json<Escrow>) -> Res<StatusCode> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if b.epoch != epoch || b.blob.len() > 4096 { return Err(ApiError::bad("invalid escrow")); }
+    st.store.put_escrow(&a.account, epoch, &b.blob).map_err(ApiError::db)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct ChangesQ { #[serde(default)] since: u64, limit: Option<u32> }
+
+async fn changes(State(st): St, h: HeaderMap, Query(q): Query<ChangesQ>) -> Res<Json<Changes>> {
+    let a = auth(&st, &h, Scope::Device)?;
+    let (records, more) = st.store.changes(&a.account, q.since, q.limit.unwrap_or(200).clamp(1, 1000)).map_err(ApiError::db)?;
+    let cursor = records.last().map(|r| r.seq).unwrap_or(q.since);
+    Ok(Json(Changes { records, cursor, more }))
+}
+
+async fn put_record(State(st): St, h: HeaderMap, Path(id): Path<String>, Json(b): Json<PutRecord>) -> Res<Response> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err(ApiError::bad("invalid record id")); }
+    if b.data.is_empty() || b.data.len() > 1_000_000 { return Err(ApiError::bad("invalid record size")); }
+    let dev = a.device.unwrap_or_default();
+    match st.store.put_record(&a.account, &dev, &id, &b).map_err(ApiError::db)? {
+        PutOutcome::Ok(r) => { let _ = st.sender(&a.account).send(r.seq); Ok(Json(r).into_response()) }
+        PutOutcome::Conflict(cur) => Ok((StatusCode::CONFLICT, Json(cur)).into_response()),
+    }
+}
+
+fn valid_blob_id(id: &str) -> bool { id.len() == 64 && id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) }
+
+async fn put_blob(State(st): St, h: HeaderMap, Path(id): Path<String>, body: Bytes) -> Res<StatusCode> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if !valid_blob_id(&id) || device::blob_id(&body) != id { return Err(ApiError::bad("blob id does not match content")); }
+    if st.store.has_blob(&a.account, &id).map_err(ApiError::db)? { return Ok(StatusCode::NO_CONTENT); }
+    if st.store.blob_usage(&a.account).map_err(ApiError::db)? + body.len() as i64 > st.config.blob_quota_bytes {
+        return Err(ApiError(StatusCode::INSUFFICIENT_STORAGE, "quota exceeded".into()));
+    }
+    let path = st.blob_path(&a.account, &id);
+    tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(ApiError::io)?;
+    let tmp = path.with_extension("tmp");
+    tokio::fs::write(&tmp, &body).await.map_err(ApiError::io)?;
+    tokio::fs::rename(&tmp, &path).await.map_err(ApiError::io)?;
+    st.store.add_blob(&a.account, &id, body.len() as i64).map_err(ApiError::db)?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn get_blob(State(st): St, h: HeaderMap, Path(id): Path<String>) -> Res<Response> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if !valid_blob_id(&id) || !st.store.has_blob(&a.account, &id).map_err(ApiError::db)? { return Err(ApiError(StatusCode::NOT_FOUND, "not found".into())); }
+    let data = tokio::fs::read(st.blob_path(&a.account, &id)).await.map_err(ApiError::io)?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response())
+}
+
+async fn head_blob(State(st): St, h: HeaderMap, Path(id): Path<String>) -> Res<StatusCode> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if valid_blob_id(&id) && st.store.has_blob(&a.account, &id).map_err(ApiError::db)? { Ok(StatusCode::OK) } else { Ok(StatusCode::NOT_FOUND) }
+}
+
+async fn events(State(st): St, h: HeaderMap) -> Res<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    let a = auth(&st, &h, Scope::Device)?;
+    let rx = st.sender(&a.account).subscribe();
+    let s = BroadcastStream::new(rx).filter_map(|m| async move { m.ok().map(|seq| Ok(Event::default().event("cursor").data(seq.to_string()))) });
+    Ok(Sse::new(s).keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(25))))
+}

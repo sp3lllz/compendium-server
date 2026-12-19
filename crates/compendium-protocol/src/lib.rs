@@ -1,6 +1,8 @@
 //! Compendium protocol: encryption, recovery phrase and per-field merge.
 //! Licensed Apache-2.0 so closed-source clients can link it.
 pub mod aead;
+pub mod device;
+pub mod wire;
 pub mod keys;
 pub mod merge;
 pub mod recovery;

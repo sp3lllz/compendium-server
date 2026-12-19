@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/compendium-protocol"]
+members = ["crates/compendium-protocol", "crates/compendium-server"]
 
 [workspace.package]
 edition = "2021"

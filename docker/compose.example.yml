@@ -1,0 +1,11 @@
+services:
+  compendium:
+    image: ghcr.io/sp3lllz/compendium-server:latest
+    restart: unless-stopped
+    ports: ["8080:8080"]   # put a TLS reverse proxy (Caddy, Traefik, nginx) in front
+    volumes: ["./data:/data"]
+    environment:
+      # OIDC (Pocket ID or any OpenID Connect provider) - coming with the OIDC milestone
+      # COMPENDIUM_OIDC_ISSUER: https://id.example.com
+      # COMPENDIUM_OIDC_CLIENT_ID: compendium
+      COMPENDIUM_DEV_INSECURE: "0"
