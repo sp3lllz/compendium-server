@@ -13,6 +13,9 @@ impl RecoverySecret {
     pub fn from_bytes(b: [u8; 32]) -> Self {
         Self(b)
     }
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
     pub fn to_phrase(&self) -> String {
         Mnemonic::from_entropy_in(Language::English, &self.0).expect("32 bytes").to_string()
     }
