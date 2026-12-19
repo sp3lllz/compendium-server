@@ -6,8 +6,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
 WORKDIR /src
 COPY . .
+# wasm-pack's downloaded wasm-bindgen does not run on every platform: build the exact locked version.
+RUN cargo install wasm-bindgen-cli --locked --version "$(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | grep version | cut -d'"' -f2)"
 RUN cargo build --release -p compendium-server
-RUN cd web && npm ci && npm run build
+RUN cd web && npm ci && npm run wasm:ci && npx vite build
 
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --home /data compendium && mkdir /data && chown compendium /data

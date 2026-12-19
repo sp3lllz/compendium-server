@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "wasm": "wasm-pack build ../crates/compendium-wasm --target web --release --out-dir ../../web/src/wasm --out-name compendium_wasm",
+    "wasm:ci": "wasm-pack build ../crates/compendium-wasm --target web --release --no-opt --mode no-install --out-dir ../../web/src/wasm --out-name compendium_wasm",
     "dev": "vite",
     "build": "npm run wasm && vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
