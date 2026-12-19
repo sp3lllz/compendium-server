@@ -2,10 +2,12 @@
 //! Licensed Apache-2.0 so closed-source clients can link it.
 pub mod aead;
 pub mod device;
+pub mod entry;
 pub mod wire;
 pub mod keys;
 pub mod merge;
 pub mod recovery;
+pub mod session;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {

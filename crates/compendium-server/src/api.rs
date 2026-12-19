@@ -17,6 +17,8 @@ use tokio_stream::wrappers::BroadcastStream;
 pub struct Config {
     pub data_dir: PathBuf,
     pub oidc: Option<crate::oidc::OidcConfig>,
+    /// Directory with the built web UI (index.html). Not served when unset.
+    pub web_dir: Option<PathBuf>,
     /// Enables `/v1/dev/enrol`, which skips OIDC. Never enable in production.
     pub dev_insecure: bool,
     pub blob_quota_bytes: i64,
@@ -40,7 +42,7 @@ struct Session {
 
 impl Config {
     pub fn new(data_dir: PathBuf) -> Config {
-        Config { data_dir, oidc: None, dev_insecure: false, blob_quota_bytes: 5 << 30, max_blob_bytes: 64 << 20 }
+        Config { data_dir, oidc: None, web_dir: None, dev_insecure: false, blob_quota_bytes: 5 << 30, max_blob_bytes: 64 << 20 }
     }
 }
 
@@ -126,7 +128,8 @@ fn auth(st: &AppState, h: &HeaderMap, want: Scope) -> Res<Auth> {
 }
 
 pub fn app(state: Arc<AppState>) -> Router {
-    Router::new()
+    let web = state.config.web_dir.clone();
+    let mut r = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/dev/enrol", post(dev_enrol))
         .route("/v1/auth/oidc/start", get(oidc_start))
@@ -144,7 +147,25 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/blobs/{id}", put(put_blob).get(get_blob).head(head_blob).layer(DefaultBodyLimit::max(state.config.max_blob_bytes)))
         .route("/v1/events", get(events))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .with_state(state)
+        .with_state(state);
+    if let Some(dir) = web {
+        use tower_http::services::{ServeDir, ServeFile};
+        let index = dir.join("index.html");
+        // Unknown paths fall back to the single-page app (client-side routes like /auth/callback).
+        let spa = ServeDir::new(&dir).not_found_service(ServeFile::new(index));
+        let csp = axum::http::HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+        r = r.fallback_service(spa).layer(axum::middleware::map_response(move |mut resp: Response| {
+            let csp = csp.clone();
+            async move {
+                resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
+                resp.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
+                resp.headers_mut().insert(header::REFERRER_POLICY, axum::http::HeaderValue::from_static("no-referrer"));
+                resp
+            }
+        }));
+    }
+    r
 }
 
 #[derive(serde::Deserialize)]
@@ -199,7 +220,8 @@ async fn token(State(st): St, Json(b): Json<TokenReq>) -> Res<Json<Token>> {
 }
 
 async fn get_escrow(State(st): St, h: HeaderMap) -> Res<Json<Vec<Escrow>>> {
-    let a = auth(&st, &h, Scope::Enrol)?;
+    // Enrolment sessions (new devices) and enrolled devices may read it; it is useless without the phrase.
+    let a = auth(&st, &h, Scope::Enrol).or_else(|_| auth(&st, &h, Scope::Device))?;
     let v = st.store.get_escrow(&a.account).map_err(ApiError::db)?;
     Ok(Json(v.into_iter().map(|(epoch, blob)| Escrow { epoch, blob }).collect()))
 }

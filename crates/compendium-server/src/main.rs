@@ -28,7 +28,7 @@ async fn main() {
     } else if !dev {
         tracing::warn!("No COMPENDIUM_OIDC_ISSUER set: nobody can sign in. Configure OIDC (see README).");
     }
-    let state = AppState::new(store, { let mut c = Config::new(data_dir); c.dev_insecure = dev; c.oidc = compendium_server::oidc::OidcConfig::from_env(); c });
+    let state = AppState::new(store, { let mut c = Config::new(data_dir); c.dev_insecure = dev; c.web_dir = std::env::var("COMPENDIUM_WEB_DIR").ok().map(Into::into); c.oidc = compendium_server::oidc::OidcConfig::from_env(); c });
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     tracing::info!("listening on {bind}");
     axum::serve(listener, app(state)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await.unwrap();

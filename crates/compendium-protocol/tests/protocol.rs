@@ -116,3 +116,71 @@ fn device_signatures() {
     assert_eq!(v.vault_id(), VaultKey::from_bytes([3; 32]).vault_id());
     assert_ne!(v.vault_id(), VaultKey::from_bytes([4; 32]).vault_id());
 }
+
+#[test]
+fn entry_model_roundtrip_and_validation() {
+    use compendium_protocol::entry::*;
+    let h = |w| compendium_protocol::merge::Hlc { wall_ms: w, counter: 0, device: u64::MAX };
+    let mut p = new_payload(&NewEntry { kind: "quote".into(), body: "hi".into(), tags: vec!["#B".into(), "a".into(), "b".into()], ..Default::default() }, h(10)).unwrap();
+    let v = EntryView::from_payload("x", &p);
+    assert_eq!((v.kind.as_str(), v.body.as_str(), v.tags.clone(), v.created_ms, v.modified_ms), ("quote", "hi", vec!["a".to_string(), "b".into()], 10, 10));
+    apply_patch(&mut p, &EntryPatch { title: Some("T".into()), body: Some("hi".into()), ..Default::default() }, h(20)).unwrap();
+    let v = EntryView::from_payload("x", &p);
+    assert_eq!((v.title.as_str(), v.modified_ms), ("T", 20));
+    assert_eq!(p.fields["body"].hlc.wall_ms, 10, "unchanged fields keep their timestamp");
+    // the u64::MAX device id survives a JSON round trip inside the payload
+    let back: compendium_protocol::merge::Payload = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
+    assert!(new_payload(&NewEntry { kind: "link".into(), ..Default::default() }, h(1)).is_err());
+    assert!(new_payload(&NewEntry { kind: "reminder".into(), ..Default::default() }, h(1)).is_err());
+    assert!(new_payload(&NewEntry { kind: "bogus".into(), ..Default::default() }, h(1)).is_err());
+    assert!(apply_patch(&mut p, &EntryPatch { repeat_rule: Some("hourly".into()), ..Default::default() }, h(30)).is_err());
+    mark_deleted(&mut p, h(40));
+    assert!(is_deleted(&p));
+}
+
+#[test]
+fn session_edits_merge_and_seal() {
+    use compendium_protocol::{entry::*, session::Session, wire::RecordOut};
+    let vk = VaultKey::generate().unwrap();
+    let rs = RecoverySecret::generate().unwrap();
+    let esc = escrow_wrap(&rs, &vk, 1).unwrap();
+    assert!(Session::unlock("bad phrase", &esc, 1).is_err());
+    assert!(Session::unlock(&RecoverySecret::generate().unwrap().to_phrase(), &esc, 1).is_err());
+    let mut a = Session::unlock(&rs.to_phrase(), &esc, 1).unwrap();
+    let mut b = Session::unlock(&rs.to_phrase(), &esc, 1).unwrap();
+    let id = a.create(&NewEntry { title: "T".into(), body: "B".into(), ..Default::default() }, 1000).unwrap();
+    let to_remote = |s: &mut Session, ver: u64| -> Vec<RecordOut> {
+        let d = s.dirty().unwrap();
+        let out = d.iter().map(|d| RecordOut { id: d.id.clone(), version: ver, seq: ver, epoch: d.epoch, data: d.data.clone() }).collect();
+        for x in &d { s.pushed(&x.id, ver, &x.digest); }
+        out
+    };
+    let r1 = to_remote(&mut a, 1);
+    assert!(a.dirty().unwrap().is_empty());
+    assert_eq!(b.apply_remote(&r1, 1001), (1, 0));
+    assert_eq!(b.entries()[0].title, "T");
+    // concurrent edits on different fields
+    a.update(&id, &EntryPatch { title: Some("A".into()), ..Default::default() }, 2000).unwrap();
+    b.update(&id, &EntryPatch { body: Some("Bb".into()), ..Default::default() }, 2001).unwrap();
+    let ra = to_remote(&mut a, 2);
+    b.apply_remote(&ra, 2002);
+    assert_eq!(b.dirty().unwrap().len(), 1, "b still has a change the server lacks");
+    let rb = to_remote(&mut b, 3);
+    a.apply_remote(&rb, 2003);
+    for s in [&a, &b] { let e = &s.entries()[0]; assert_eq!((e.title.as_str(), e.body.as_str()), ("A", "Bb")); }
+    // tampered and foreign records are rejected
+    let mut bad = rb.clone();
+    bad[0].data[30] ^= 1;
+    assert_eq!(a.apply_remote(&bad, 9), (0, 1));
+    let mut moved = rb.clone();
+    moved[0].id = "other".into();
+    assert_eq!(a.apply_remote(&moved, 9), (0, 1));
+    a.remove(&id, 4000).unwrap();
+    assert!(a.entries().is_empty());
+    // blobs and device names
+    let sealed = a.seal_blob("blob-1", b"photo").unwrap();
+    assert_eq!(b.open_blob("blob-1", &sealed).unwrap(), b"photo");
+    assert!(b.open_blob("blob-2", &sealed).is_err());
+    assert_eq!(b.open_device_name(&a.seal_device_name("Firefox").unwrap()).as_deref(), Some("Firefox"));
+}

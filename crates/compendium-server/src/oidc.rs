@@ -32,6 +32,8 @@ impl OidcConfig {
             redirect_allow: {
                 let mut v = list("COMPENDIUM_REDIRECT_URIS");
                 if v.is_empty() { v.push("compendium://auth".into()); }
+                // The bundled web UI signs in through this server's own address.
+                v.push(format!("{}/auth/callback", std::env::var("COMPENDIUM_PUBLIC_URL").unwrap_or_default().trim_end_matches('/')));
                 v
             },
             allowed_subs: list("COMPENDIUM_ALLOWED_SUBS"),

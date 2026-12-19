@@ -130,7 +130,9 @@ async fn auth_rejects_bad_signatures_replays_and_scope_confusion() {
     // an enrol token cannot read data; a device token cannot fetch escrow or register devices
     let enrol = enrol_token(&e, "pat").await;
     assert_eq!(call(&e, "GET", "/v1/changes", Some(&enrol), vec![], false).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(call(&e, "GET", "/v1/escrow", Some(&a.token), vec![], false).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&e, "GET", "/v1/escrow", Some(&a.token), vec![], false).await.0, StatusCode::OK, "enrolled devices may read the escrow");
+    assert_eq!(call(&e, "GET", "/v1/escrow", None, vec![], false).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&e, "PUT", "/v1/escrow/1", Some(&enrol), br#"{"epoch":1,"blob":"AA=="}"#.to_vec(), true).await.0, StatusCode::UNAUTHORIZED, "enrol tokens cannot write escrow");
     let reg = serde_json::to_vec(&RegisterDevice { public_key: vec![1; 32], name_enc: vec![] }).unwrap();
     assert_eq!(call(&e, "POST", "/v1/devices", Some(&a.token), reg, true).await.0, StatusCode::UNAUTHORIZED);
     // bad public key length
