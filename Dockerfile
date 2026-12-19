@@ -8,15 +8,15 @@ WORKDIR /src
 COPY . .
 # wasm-pack's downloaded wasm-bindgen does not run on every platform: build the exact locked version.
 RUN cargo install wasm-bindgen-cli --locked --version "$(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | grep version | cut -d'"' -f2)"
-RUN cargo build --release -p compendium-server
 RUN cd web && npm ci && npm run wasm:ci && npx vite build
+# One binary: the web UI is compiled in, so the UI and server always match.
+RUN cargo build --release --features embed-web -p compendium-server
 
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --home /data compendium && mkdir /data && chown compendium /data
 COPY --from=build /src/target/release/compendium-server /usr/local/bin/compendium-server
-COPY --from=build /src/web/dist /app/web
 USER compendium
-ENV COMPENDIUM_DATA_DIR=/data COMPENDIUM_BIND=0.0.0.0:8080 COMPENDIUM_WEB_DIR=/app/web
+ENV COMPENDIUM_DATA_DIR=/data COMPENDIUM_BIND=0.0.0.0:8080
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK CMD ["/usr/local/bin/compendium-server", "--healthcheck"]

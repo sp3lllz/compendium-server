@@ -5,6 +5,10 @@ edition.workspace = true
 license = "AGPL-3.0-only"
 description = "Compendium self-hosted end-to-end encrypted sync server"
 
+[features]
+# Bake the built web UI (web/dist) into the binary so server and UI ship, version and test as one.
+embed-web = ["dep:rust-embed"]
+
 [lib]
 name = "compendium_server"
 
@@ -30,6 +34,7 @@ jsonwebtoken = "9"
 sha2 = "0.10"
 url = "2"
 tower-http = { version = "0.6", features = ["fs"] }
+rust-embed = { version = "8", optional = true, features = ["mime-guess"] }
 tracing-subscriber = "0.3"
 
 [dev-dependencies]

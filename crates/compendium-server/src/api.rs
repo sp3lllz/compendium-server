@@ -129,6 +129,7 @@ fn auth(st: &AppState, h: &HeaderMap, want: Scope) -> Res<Auth> {
 
 pub fn app(state: Arc<AppState>) -> Router {
     let web = state.config.web_dir.clone();
+    let embedded = web.is_none() && embedded_web::AVAILABLE;
     let mut r = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/dev/enrol", post(dev_enrol))
@@ -148,14 +149,18 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/events", get(events))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(state);
-    if let Some(dir) = web {
-        use tower_http::services::{ServeDir, ServeFile};
-        let index = dir.join("index.html");
-        // Unknown paths fall back to the single-page app (client-side routes like /auth/callback).
-        let spa = ServeDir::new(&dir).fallback(ServeFile::new(index));
+    if web.is_some() || embedded {
         let csp = axum::http::HeaderValue::from_static(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
-        r = r.fallback_service(spa).layer(axum::middleware::map_response(move |mut resp: Response| {
+        r = if let Some(dir) = web {
+            use tower_http::services::{ServeDir, ServeFile};
+            let index = dir.join("index.html");
+            // Unknown paths fall back to the single-page app (client-side routes like /auth/callback).
+            r.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)))
+        } else {
+            r.fallback(embedded_web::serve)
+        };
+        r = r.layer(axum::middleware::map_response(move |mut resp: Response| {
             let csp = csp.clone();
             async move {
                 resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
@@ -338,4 +343,33 @@ async fn oidc_exchange(State(st): St, Json(b): Json<ExchangeReq>) -> Res<Json<To
     let (issuer, sub) = oidc_of(&st)?.exchange(&b.code, &b.code_verifier).map_err(oidc_err)?;
     let token = st.enrol_token(&issuer, &sub)?;
     Ok(Json(Token { token, expires_in: 600 }))
+}
+
+/// The web UI compiled into the binary (feature `embed-web`).
+mod embedded_web {
+    use axum::{http::{header, StatusCode, Uri}, response::{IntoResponse, Response}};
+
+    #[cfg(feature = "embed-web")]
+    #[derive(rust_embed::RustEmbed)]
+    #[folder = "../../web/dist"]
+    struct Assets;
+
+    pub const AVAILABLE: bool = cfg!(feature = "embed-web");
+
+    #[cfg(feature = "embed-web")]
+    pub async fn serve(uri: Uri) -> Response {
+        let path = uri.path().trim_start_matches('/');
+        let (file, name) = match Assets::get(path) {
+            Some(f) if !path.is_empty() => (f, path),
+            // Unknown paths are client-side routes (for example /auth/callback).
+            _ => match Assets::get("index.html") { Some(f) => (f, "index.html"), None => return StatusCode::NOT_FOUND.into_response() },
+        };
+        let mime = file.metadata.mimetype().to_string();
+        // Hashed bundle files never change; the shell page must always be re-checked.
+        let cache = if name.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+        ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache.to_string())], file.data.into_owned()).into_response()
+    }
+
+    #[cfg(not(feature = "embed-web"))]
+    pub async fn serve(_uri: Uri) -> Response { StatusCode::NOT_FOUND.into_response() }
 }

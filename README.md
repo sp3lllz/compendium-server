@@ -29,5 +29,9 @@ COMPENDIUM_DEV_INSECURE=1 cargo run -p compendium-server   # disables sign-in; n
 ```
 `COMPENDIUM_DATA_DIR` (default `./data`) and `COMPENDIUM_BIND` (default `0.0.0.0:8080`) are configurable. Put a TLS reverse proxy in front for real use. See `docker/compose.example.yml`.
 
-## Test
-`cargo test`
+## Build and test (server and web UI are one product)
+The web UI is compiled into the server binary (`--features embed-web`), so the UI you ship is always the one that was tested against that server.
+
+`scripts/test-all.sh` builds the wasm module and web bundle, builds the single binary with the UI embedded, runs every Rust test, then drives that binary with a real browser (Playwright). `docker build .` produces the same single binary.
+
+During development you can serve a freshly built `web/dist` from disk with `COMPENDIUM_WEB_DIR`.

@@ -13,7 +13,7 @@ export default defineConfig({
     // { name: 'firefox', use: { browserName: 'firefox' } },
   ],
   webServer: {
-    command: `D=$(mktemp -d) && COMPENDIUM_DATA_DIR=$D COMPENDIUM_BIND=127.0.0.1:${PORT} COMPENDIUM_DEV_INSECURE=1 COMPENDIUM_WEB_DIR=${process.cwd()}/dist ../target/debug/compendium-server`,
+    command: `D=$(mktemp -d) && COMPENDIUM_DATA_DIR=$D COMPENDIUM_BIND=127.0.0.1:${PORT} COMPENDIUM_DEV_INSECURE=1 ${process.env.E2E_EMBEDDED ? '' : `COMPENDIUM_WEB_DIR=${process.cwd()}/dist `}../target/debug/compendium-server`,
     url: `http://127.0.0.1:${PORT}/healthz`,
     reuseExistingServer: false,
     timeout: 30_000,
