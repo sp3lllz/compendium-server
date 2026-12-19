@@ -1,3 +1,8 @@
 target/
 data/
 .env
+web/node_modules/
+web/dist/
+web/src/wasm/
+web/test-results/
+web/playwright-report/

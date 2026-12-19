@@ -69,7 +69,7 @@ impl Session {
     pub fn pushed(&mut self, id: &str, version: f64, digest: &str) { self.0.pushed(id, version as u64, digest) }
 
     #[wasm_bindgen(js_name = newBlobId)]
-    pub fn new_blob_id(&self) -> Result<String, JsError> { self.0.new_blob_id().map_err(err) }
+    pub fn new_blob_id(&self) -> Result<String, JsError> { self.0.new_blob_id(now()).map_err(err) }
     #[wasm_bindgen(js_name = sealBlob)]
     pub fn seal_blob(&self, id: &str, data: &[u8]) -> Result<Vec<u8>, JsError> { self.0.seal_blob(id, data).map_err(err) }
     #[wasm_bindgen(js_name = openBlob)]

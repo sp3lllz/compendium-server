@@ -40,9 +40,9 @@ pub struct DirtyOut {
     pub digest: String,
 }
 
-fn new_id() -> Result<String> {
+/// UUIDv7-style id. The caller supplies the time because wasm has no system clock.
+fn new_id(ms: u64) -> Result<String> {
     let r = random_bytes::<10>()?;
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mut b = [0u8; 16];
     b[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
     b[6..].copy_from_slice(&r);
@@ -120,7 +120,7 @@ impl Session {
     pub fn create(&mut self, n: &NewEntry, now_ms: u64) -> Result<String> {
         let h = self.tick(now_ms);
         let p = entry::new_payload(n, h)?;
-        let id = new_id()?;
+        let id = new_id(now_ms)?;
         self.slots.insert(id.clone(), Slot { payload: p, base_version: 0, dirty: true, epoch: self.epoch });
         Ok(id)
     }
@@ -164,7 +164,7 @@ impl Session {
     }
 
     // ---- blobs ----
-    pub fn new_blob_id(&self) -> Result<String> { new_id() }
+    pub fn new_blob_id(&self, now_ms: u64) -> Result<String> { new_id(now_ms) }
     fn blob_aad(&self, id: &str) -> Vec<u8> {
         let mut a = b"compendium/blob/v1".to_vec();
         a.extend_from_slice(self.vault_id.as_bytes());

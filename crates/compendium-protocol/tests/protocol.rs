@@ -184,3 +184,15 @@ fn session_edits_merge_and_seal() {
     assert!(b.open_blob("blob-2", &sealed).is_err());
     assert_eq!(b.open_device_name(&a.seal_device_name("Firefox").unwrap()).as_deref(), Some("Firefox"));
 }
+
+#[test]
+fn ids_are_unique_and_time_ordered() {
+    use compendium_protocol::session::Session;
+    let (s, _, _) = Session::new_vault().unwrap();
+    let a = s.new_blob_id(1_000).unwrap();
+    let b = s.new_blob_id(2_000).unwrap();
+    assert_ne!(a, b);
+    assert!(a < b, "later ids sort after earlier ones");
+    assert_eq!(a.len(), 36);
+    assert_eq!(&a[14..15], "7");
+}

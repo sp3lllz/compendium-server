@@ -152,7 +152,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         use tower_http::services::{ServeDir, ServeFile};
         let index = dir.join("index.html");
         // Unknown paths fall back to the single-page app (client-side routes like /auth/callback).
-        let spa = ServeDir::new(&dir).not_found_service(ServeFile::new(index));
+        let spa = ServeDir::new(&dir).fallback(ServeFile::new(index));
         let csp = axum::http::HeaderValue::from_static(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
         r = r.fallback_service(spa).layer(axum::middleware::map_response(move |mut resp: Response| {
