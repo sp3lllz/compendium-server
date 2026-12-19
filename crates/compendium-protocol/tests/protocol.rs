@@ -111,4 +111,8 @@ fn device_signatures() {
     assert_eq!(DeviceKey::from_bytes(k.to_bytes()).public(), k.public());
     assert_eq!(blob_id(b"abc").len(), 64);
     assert_ne!(blob_id(b"abc"), blob_id(b"abd"));
+    let v = VaultKey::from_bytes([3; 32]);
+    assert_eq!(v.vault_id().len(), 32);
+    assert_eq!(v.vault_id(), VaultKey::from_bytes([3; 32]).vault_id());
+    assert_ne!(v.vault_id(), VaultKey::from_bytes([4; 32]).vault_id());
 }

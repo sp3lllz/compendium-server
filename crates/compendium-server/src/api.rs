@@ -16,6 +16,7 @@ use tokio_stream::wrappers::BroadcastStream;
 
 pub struct Config {
     pub data_dir: PathBuf,
+    pub oidc: Option<crate::oidc::OidcConfig>,
     /// Enables `/v1/dev/enrol`, which skips OIDC. Never enable in production.
     pub dev_insecure: bool,
     pub blob_quota_bytes: i64,
@@ -37,8 +38,15 @@ struct Session {
     expires: Instant,
 }
 
+impl Config {
+    pub fn new(data_dir: PathBuf) -> Config {
+        Config { data_dir, oidc: None, dev_insecure: false, blob_quota_bytes: 5 << 30, max_blob_bytes: 64 << 20 }
+    }
+}
+
 pub struct AppState {
     pub store: Store,
+    oidc: Option<crate::oidc::Oidc>,
     pub config: Config,
     sessions: Mutex<HashMap<String, Session>>,
     challenges: Mutex<HashMap<String, (Vec<u8>, Instant)>>,
@@ -46,8 +54,9 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(store: Store, config: Config) -> Arc<AppState> {
-        Arc::new(AppState { store, config, sessions: Default::default(), challenges: Default::default(), events: Default::default() })
+    pub fn new(store: Store, mut config: Config) -> Arc<AppState> {
+        let oidc = config.oidc.take().map(crate::oidc::Oidc::new);
+        Arc::new(AppState { store, config, oidc, sessions: Default::default(), challenges: Default::default(), events: Default::default() })
     }
 
     /// Mints a short-lived enrolment token for an account (called after a successful OIDC login).
@@ -120,6 +129,10 @@ pub fn app(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/dev/enrol", post(dev_enrol))
+        .route("/v1/auth/oidc/start", get(oidc_start))
+        .route("/v1/auth/oidc/callback", get(oidc_callback))
+        .route("/v1/auth/oidc/exchange", post(oidc_exchange))
+        .route("/v1/auth/mode", get(auth_mode))
         .route("/v1/devices", post(register_device).get(list_devices))
         .route("/v1/devices/{id}", delete(revoke_device))
         .route("/v1/auth/challenge", post(challenge))
@@ -219,11 +232,13 @@ async fn put_record(State(st): St, h: HeaderMap, Path(id): Path<String>, Json(b)
     }
 }
 
-fn valid_blob_id(id: &str) -> bool { id.len() == 64 && id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) }
+/// Blob ids are chosen by clients (UUIDs). Blobs are authenticated ciphertext and immutable once stored.
+fn valid_blob_id(id: &str) -> bool { !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') }
 
 async fn put_blob(State(st): St, h: HeaderMap, Path(id): Path<String>, body: Bytes) -> Res<StatusCode> {
     let a = auth(&st, &h, Scope::Device)?;
-    if !valid_blob_id(&id) || device::blob_id(&body) != id { return Err(ApiError::bad("blob id does not match content")); }
+    if !valid_blob_id(&id) { return Err(ApiError::bad("invalid blob id")); }
+    if body.is_empty() { return Err(ApiError::bad("empty blob")); }
     if st.store.has_blob(&a.account, &id).map_err(ApiError::db)? { return Ok(StatusCode::NO_CONTENT); }
     if st.store.blob_usage(&a.account).map_err(ApiError::db)? + body.len() as i64 > st.config.blob_quota_bytes {
         return Err(ApiError(StatusCode::INSUFFICIENT_STORAGE, "quota exceeded".into()));
@@ -254,4 +269,51 @@ async fn events(State(st): St, h: HeaderMap) -> Res<Sse<impl Stream<Item = Resul
     let rx = st.sender(&a.account).subscribe();
     let s = BroadcastStream::new(rx).filter_map(|m| async move { m.ok().map(|seq| Ok(Event::default().event("cursor").data(seq.to_string()))) });
     Ok(Sse::new(s).keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(25))))
+}
+
+fn oidc_err(e: crate::oidc::OidcError) -> ApiError {
+    use crate::oidc::OidcError::*;
+    match e {
+        NotConfigured => ApiError(StatusCode::NOT_FOUND, "sign-in is not configured".into()),
+        BadRequest(m) => ApiError::bad(m),
+        Denied => ApiError(StatusCode::FORBIDDEN, "this account is not allowed on this server".into()),
+        Expired => ApiError::bad("sign-in expired, try again"),
+        Provider(m) => { tracing::warn!("oidc: {m}"); ApiError(StatusCode::BAD_GATEWAY, "identity provider error".into()) }
+    }
+}
+
+fn oidc_of(st: &AppState) -> Res<&crate::oidc::Oidc> {
+    st.oidc.as_ref().ok_or_else(|| oidc_err(crate::oidc::OidcError::NotConfigured))
+}
+
+/// Lets clients show the right sign-in UI.
+async fn auth_mode(State(st): St) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "oidc": st.oidc.is_some(), "dev_insecure": st.config.dev_insecure }))
+}
+
+#[derive(serde::Deserialize)]
+struct StartQ { redirect_uri: String, code_challenge: String, #[serde(default)] state: String }
+
+async fn oidc_start(State(st): St, Query(q): Query<StartQ>) -> Res<Response> {
+    let url = oidc_of(&st)?.start(&q.redirect_uri, &q.code_challenge, &q.state).await.map_err(oidc_err)?;
+    Ok(axum::response::Redirect::to(&url).into_response())
+}
+
+#[derive(serde::Deserialize)]
+struct CallbackQ { code: Option<String>, state: Option<String>, error: Option<String> }
+
+async fn oidc_callback(State(st): St, Query(q): Query<CallbackQ>) -> Res<Response> {
+    if q.error.is_some() { return Err(ApiError::bad("sign-in was cancelled or refused")); }
+    let (Some(code), Some(state)) = (q.code, q.state) else { return Err(ApiError::bad("missing code or state")) };
+    let url = oidc_of(&st)?.callback(&code, &state).await.map_err(oidc_err)?;
+    Ok(axum::response::Redirect::to(&url).into_response())
+}
+
+#[derive(serde::Deserialize)]
+struct ExchangeReq { code: String, code_verifier: String }
+
+async fn oidc_exchange(State(st): St, Json(b): Json<ExchangeReq>) -> Res<Json<Token>> {
+    let (issuer, sub) = oidc_of(&st)?.exchange(&b.code, &b.code_verifier).map_err(oidc_err)?;
+    let token = st.enrol_token(&issuer, &sub)?;
+    Ok(Json(Token { token, expires_in: 600 }))
 }

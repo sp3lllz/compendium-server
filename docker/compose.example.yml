@@ -5,7 +5,9 @@ services:
     ports: ["8080:8080"]   # put a TLS reverse proxy (Caddy, Traefik, nginx) in front
     volumes: ["./data:/data"]
     environment:
-      # OIDC (Pocket ID or any OpenID Connect provider) - coming with the OIDC milestone
-      # COMPENDIUM_OIDC_ISSUER: https://id.example.com
-      # COMPENDIUM_OIDC_CLIENT_ID: compendium
+      COMPENDIUM_OIDC_ISSUER: https://id.example.com
+      COMPENDIUM_OIDC_CLIENT_ID: compendium
+      # COMPENDIUM_OIDC_CLIENT_SECRET: ...   # only if your provider client is confidential
+      COMPENDIUM_PUBLIC_URL: https://compendium.example.com
+      # COMPENDIUM_ALLOWED_SUBS: your-user-id
       COMPENDIUM_DEV_INSECURE: "0"

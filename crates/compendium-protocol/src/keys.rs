@@ -27,6 +27,10 @@ impl VaultKey {
     pub fn subkey(&self, label: &str) -> [u8; 32] {
         derive(&self.0, format!("compendium/v1/{label}").as_bytes())
     }
+    /// Stable public identifier of this vault (not secret), bound into record AAD.
+    pub fn vault_id(&self) -> String {
+        derive(&self.0, b"compendium/v1/vault-id")[..16].iter().map(|b| format!("{b:02x}")).collect()
+    }
     /// Per-blob key bound to the blob id.
     pub fn blob_key(&self, blob_id: &[u8]) -> [u8; 32] {
         let mut info = b"compendium/v1/blob/".to_vec();

@@ -8,7 +8,20 @@ Self-hosted, end-to-end encrypted sync server for **Compendium**, a digital comm
 **Zero knowledge:** records and photos are encrypted on your devices (XChaCha20-Poly1305). The server stores ciphertext only. Your vault key is recoverable only with a 24-word phrase that never leaves you. Devices authenticate with Ed25519 signatures, so there are no passwords; sign-in to your account will be via OpenID Connect (Pocket ID or any provider).
 
 ## Status
-Working and tested: device enrolment and revocation, signature auth, versioned record sync with conflict detection, content-addressed blob storage with quotas, escrow storage, change feed and server-sent events. Not yet: OIDC sign-in (a dev-only bypass exists), the web UI, rate limiting.
+Working and tested: OpenID Connect sign-in (Authorization Code + PKCE, tested against a mock provider including forged tokens), device enrolment and revocation, signature auth, versioned record sync with conflict detection, immutable encrypted blob storage with quotas, escrow storage, change feed and server-sent events. Not yet: the web UI, rate limiting.
+
+## Sign-in (OpenID Connect)
+Works with Pocket ID or any provider that supports Authorization Code + PKCE. Create an OIDC client whose redirect URI is `<COMPENDIUM_PUBLIC_URL>/v1/auth/oidc/callback`, then set:
+
+| Variable | Meaning |
+|---|---|
+| `COMPENDIUM_OIDC_ISSUER` | Provider URL (https required) |
+| `COMPENDIUM_OIDC_CLIENT_ID` / `COMPENDIUM_OIDC_CLIENT_SECRET` | Client credentials (secret optional for public clients) |
+| `COMPENDIUM_PUBLIC_URL` | Public URL of this server |
+| `COMPENDIUM_REDIRECT_URIS` | Comma-separated client redirect URIs (default `compendium://auth`; add the web UI's) |
+| `COMPENDIUM_ALLOWED_SUBS` | Optional comma-separated allow-list of provider user ids |
+
+Clients never talk to the provider directly. They get a one-time code from this server and exchange it with their own PKCE verifier. After the first sign-in each device authenticates with its own key, so no provider tokens are stored on phones.
 
 ## Run (development)
 ```

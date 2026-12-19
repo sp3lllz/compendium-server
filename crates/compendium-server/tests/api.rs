@@ -11,7 +11,7 @@ struct Env { router: Router, state: Arc<AppState>, dir: tempfile::TempDir }
 fn env_with(dev: bool, quota: i64) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("t.db").to_str().unwrap()).unwrap();
-    let state = AppState::new(store, Config { data_dir: dir.path().to_path_buf(), dev_insecure: dev, blob_quota_bytes: quota, max_blob_bytes: 1 << 20 });
+    let state = AppState::new(store, { let mut c = Config::new(dir.path().to_path_buf()); c.dev_insecure = dev; c.blob_quota_bytes = quota; c.max_blob_bytes = 1 << 20; c });
     Env { router: app(state.clone()), state, dir }
 }
 fn env() -> Env { env_with(true, 1 << 20) }
@@ -98,7 +98,7 @@ async fn accounts_are_isolated() {
     let (_, ch): (_, Option<Changes>) = jcall(&e, "GET", "/v1/changes?since=0", Some(&m.token), &()).await;
     assert!(ch.unwrap().records.is_empty());
     let blob = b"alice blob".to_vec();
-    let id = blob_id(&blob);
+    let id = "0190a1b2-aaaa-7bbb-8ccc-000000000001".to_string();
     assert_eq!(call(&e, "PUT", &format!("/v1/blobs/{id}"), Some(&a.token), blob.clone(), false).await.0, StatusCode::CREATED);
     assert_eq!(call(&e, "GET", &format!("/v1/blobs/{id}"), Some(&m.token), vec![], false).await.0, StatusCode::NOT_FOUND);
     assert_eq!(call(&e, "GET", &format!("/v1/blobs/{id}"), Some(&a.token), vec![], false).await, (StatusCode::OK, blob));
@@ -157,15 +157,18 @@ async fn blobs_are_content_addressed_and_quota_limited() {
     let e = env_with(true, 100);
     let a = new_device(&e, "pat").await;
     let data = vec![7u8; 60];
-    let id = blob_id(&data);
-    assert_eq!(call(&e, "PUT", &format!("/v1/blobs/{}", blob_id(b"other")), Some(&a.token), data.clone(), false).await.0, StatusCode::BAD_REQUEST, "id must match content");
-    assert_eq!(call(&e, "PUT", "/v1/blobs/not-hex", Some(&a.token), data.clone(), false).await.0, StatusCode::BAD_REQUEST);
+    let id = "blob-one".to_string();
+    assert_eq!(call(&e, "PUT", "/v1/blobs/bad..id", Some(&a.token), data.clone(), false).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&e, "PUT", "/v1/blobs/empty", Some(&a.token), vec![], false).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&e, "PUT", &format!("/v1/blobs/{id}"), Some(&a.token), data.clone(), false).await.0, StatusCode::CREATED);
     assert_eq!(call(&e, "PUT", &format!("/v1/blobs/{id}"), Some(&a.token), data.clone(), false).await.0, StatusCode::NO_CONTENT, "idempotent");
     assert_eq!(call(&e, "HEAD", &format!("/v1/blobs/{id}"), Some(&a.token), vec![], false).await.0, StatusCode::OK);
     let big = vec![9u8; 60];
-    assert_eq!(call(&e, "PUT", &format!("/v1/blobs/{}", blob_id(&big)), Some(&a.token), big, false).await.0, StatusCode::INSUFFICIENT_STORAGE);
-    assert_eq!(call(&e, "HEAD", &format!("/v1/blobs/{}", blob_id(b"nope")), Some(&a.token), vec![], false).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&e, "PUT", "/v1/blobs/blob-two", Some(&a.token), big, false).await.0, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(call(&e, "HEAD", "/v1/blobs/nope", Some(&a.token), vec![], false).await.0, StatusCode::NOT_FOUND);
+    // blobs are immutable: a second write with other bytes does not replace the first
+    assert_eq!(call(&e, "PUT", &format!("/v1/blobs/{id}"), Some(&a.token), vec![1u8; 10], false).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&e, "GET", &format!("/v1/blobs/{id}"), Some(&a.token), vec![], false).await.1, data);
 }
 
 #[tokio::test]
@@ -189,7 +192,7 @@ async fn new_device_recovers_vault_with_phrase_and_server_never_sees_plaintext()
     let sealed = aead::seal(&vk.subkey("records"), &aead::record_aad(b"vault", b"rec-9", 1), secret).unwrap();
     assert_eq!(put(&e, &d1, "rec-9", 0, &sealed).await.0, StatusCode::OK);
     let blob = aead::seal(&vk.blob_key(b"b"), b"", b"PHOTO-MARKER-xyz").unwrap();
-    let bid = blob_id(&blob);
+    let bid = "blob-9".to_string();
     call(&e, "PUT", &format!("/v1/blobs/{bid}"), Some(&d1.token), blob.clone(), false).await;
 
     // the phone is lost: new device signs in (enrol token), fetches escrow, types the phrase
