@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, account TEXT NOT NULL R
   name_enc BLOB NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS escrow (account TEXT NOT NULL REFERENCES accounts(id), epoch INTEGER NOT NULL, blob BLOB NOT NULL,
   PRIMARY KEY(account, epoch));
+CREATE TABLE IF NOT EXISTS slots (account TEXT NOT NULL REFERENCES accounts(id), credential_id TEXT NOT NULL, rp_id TEXT NOT NULL,
+  epoch INTEGER NOT NULL, blob BLOB NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(account, credential_id));
 CREATE TABLE IF NOT EXISTS records (account TEXT NOT NULL REFERENCES accounts(id), id TEXT NOT NULL, version INTEGER NOT NULL,
   seq INTEGER NOT NULL, epoch INTEGER NOT NULL, data BLOB NOT NULL, device TEXT NOT NULL, PRIMARY KEY(account, id));
 CREATE INDEX IF NOT EXISTS records_seq ON records(account, seq);
@@ -100,6 +102,25 @@ impl Store {
         let mut st = c.prepare("SELECT epoch,blob FROM escrow WHERE account=?1 ORDER BY epoch")?;
         let rows = st.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect()
+    }
+
+    pub fn put_slot(&self, account: &str, s: &compendium_protocol::wire::Slot) -> rusqlite::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO slots(account,credential_id,rp_id,epoch,blob,created) VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(account,credential_id) DO UPDATE SET rp_id=?3,epoch=?4,blob=?5",
+            params![account, s.credential_id, s.rp_id, s.epoch, s.blob, now()])?;
+        Ok(())
+    }
+
+    pub fn list_slots(&self, account: &str) -> rusqlite::Result<Vec<compendium_protocol::wire::Slot>> {
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT credential_id,rp_id,epoch,blob FROM slots WHERE account=?1 ORDER BY created")?;
+        let rows = st.query_map([account], |r| Ok(compendium_protocol::wire::Slot { credential_id: r.get(0)?, rp_id: r.get(1)?, epoch: r.get(2)?, blob: r.get(3)? }))?;
+        rows.collect()
+    }
+
+    pub fn delete_slot(&self, account: &str, credential_id: &str) -> rusqlite::Result<bool> {
+        Ok(self.conn.lock().unwrap().execute("DELETE FROM slots WHERE account=?1 AND credential_id=?2", [account, credential_id])? > 0)
     }
 
     pub fn put_record(&self, account: &str, device: &str, id: &str, p: &PutRecord) -> rusqlite::Result<PutOutcome> {

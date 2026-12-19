@@ -1,0 +1,61 @@
+# Test rig: Traefik (TLS, custom domain) in front of Compendium and Pocket ID.
+# Containers reach each other by the public names through Traefik, exactly as real clients do.
+name: cmp-traefik-test
+networks:
+  web: {}
+volumes:
+  compendium-data: {}
+  pocket-data: {}
+services:
+  traefik:
+    image: traefik:v3.6
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --entrypoints.websecure.address=:8443
+      - --log.level=INFO
+    ports: ["8443:8443"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./certs:/certs:ro
+    networks:
+      web:
+        aliases: [compendium.localtest.me, id.localtest.me]
+
+  pocket-id:
+    image: ghcr.io/pocket-id/pocket-id:latest
+    environment:
+      APP_URL: https://id.localtest.me:8443
+      ENCRYPTION_KEY: test-only-encryption-key-0123456789
+      STATIC_API_KEY: test-only-static-api-key-0123456789
+      TRUST_PROXY: "true"
+    volumes: [pocket-data:/app/data]
+    networks: [web]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.pocket.rule: Host(`id.localtest.me`)
+      traefik.http.routers.pocket.entrypoints: websecure
+      traefik.http.routers.pocket.tls: "true"
+      traefik.http.services.pocket.loadbalancer.server.port: "1411"
+
+  compendium:
+    image: compendium-server:dev
+    profiles: [app]          # started after Pocket ID has an OIDC client for it
+    environment:
+      COMPENDIUM_PUBLIC_URL: https://compendium.localtest.me:8443
+      COMPENDIUM_OIDC_ISSUER: https://id.localtest.me:8443
+      COMPENDIUM_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-unset}
+      COMPENDIUM_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      COMPENDIUM_EXTRA_CA_FILE: /ca.pem
+    volumes:
+      - compendium-data:/data
+      - ./certs/rootCA.pem:/ca.pem:ro
+    networks: [web]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.compendium.rule: Host(`compendium.localtest.me`)
+      traefik.http.routers.compendium.entrypoints: websecure
+      traefik.http.routers.compendium.tls: "true"
+      traefik.http.services.compendium.loadbalancer.server.port: "8080"

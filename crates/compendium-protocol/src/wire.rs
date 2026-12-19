@@ -87,3 +87,16 @@ pub struct Escrow {
     #[serde(with = "b64")]
     pub blob: Vec<u8>,
 }
+
+/// A passkey-protected copy of the vault key. The server stores it but cannot open it: the key
+/// that wraps it comes from the passkey's PRF output, which never leaves the authenticator.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Slot {
+    /// WebAuthn credential id (base64url, as the platform reports it).
+    pub credential_id: String,
+    /// Relying-party id the passkey was created for, so clients know which passkeys they can use.
+    pub rp_id: String,
+    pub epoch: u32,
+    #[serde(with = "b64")]
+    pub blob: Vec<u8>,
+}

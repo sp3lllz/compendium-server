@@ -100,7 +100,7 @@ async fn rig(allowed: Vec<String>) -> Rig {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", l.local_addr().unwrap());
     let mut c = Config::new(dir.path().to_path_buf());
-    c.oidc = Some(OidcConfig { issuer, client_id: "compendium".into(), client_secret: None, public_url: server.clone(), redirect_allow: vec!["compendium://auth".into()], allowed_subs: allowed });
+    c.oidc = Some(OidcConfig { issuer, client_id: "compendium".into(), client_secret: None, public_url: server.clone(), redirect_allow: vec!["compendium://auth".into()], allowed_subs: allowed, extra_ca_pem: None });
     let router = app(AppState::new(store, c));
     tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();

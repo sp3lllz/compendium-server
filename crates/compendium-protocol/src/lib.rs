@@ -6,6 +6,7 @@ pub mod entry;
 pub mod wire;
 pub mod keys;
 pub mod merge;
+pub mod passkey;
 pub mod recovery;
 pub mod session;
 

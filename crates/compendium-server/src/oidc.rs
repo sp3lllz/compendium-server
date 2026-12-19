@@ -18,6 +18,9 @@ pub struct OidcConfig {
     pub redirect_allow: Vec<String>,
     /// If non-empty, only these `sub` values may sign in.
     pub allowed_subs: Vec<String>,
+    /// PEM file with extra CA certificates to trust when talking to the identity provider
+    /// (for a provider behind a private or homelab CA).
+    pub extra_ca_pem: Option<Vec<u8>>,
 }
 
 impl OidcConfig {
@@ -37,6 +40,7 @@ impl OidcConfig {
                 v
             },
             allowed_subs: list("COMPENDIUM_ALLOWED_SUBS"),
+            extra_ca_pem: std::env::var("COMPENDIUM_EXTRA_CA_FILE").ok().map(|p| std::fs::read(&p).unwrap_or_else(|e| panic!("cannot read COMPENDIUM_EXTRA_CA_FILE {p}: {e}"))),
         })
     }
 }
@@ -94,7 +98,13 @@ const CODE_TTL: Duration = Duration::from_secs(120);
 
 impl Oidc {
     pub fn new(cfg: OidcConfig) -> Oidc {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build().expect("http client");
+        let mut b = reqwest::Client::builder().timeout(Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none());
+        if let Some(pem) = &cfg.extra_ca_pem {
+            for cert in reqwest::Certificate::from_pem_bundle(pem).expect("COMPENDIUM_EXTRA_CA_FILE must contain PEM certificates") {
+                b = b.add_root_certificate(cert);
+            }
+        }
+        let http = b.build().expect("http client");
         Oidc { cfg, http, discovery: Default::default(), jwks: Default::default(), pending: Default::default(), codes: Default::default() }
     }
 

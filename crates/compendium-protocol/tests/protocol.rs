@@ -196,3 +196,21 @@ fn ids_are_unique_and_time_ordered() {
     assert_eq!(a.len(), 36);
     assert_eq!(&a[14..15], "7");
 }
+
+#[test]
+fn passkey_slot_roundtrip_and_isolation() {
+    use compendium_protocol::passkey::*;
+    let vk = VaultKey::generate().unwrap();
+    let rs = RecoverySecret::generate().unwrap();
+    let prf = [9u8; 32];
+    let blob = slot_wrap(&prf, &vk, &rs, 2).unwrap();
+    let (vk2, rs2) = slot_unwrap(&prf, &blob, 2).unwrap();
+    assert_eq!((vk2.as_bytes(), rs2.as_bytes()), (vk.as_bytes(), rs.as_bytes()));
+    assert!(slot_unwrap(&[8u8; 32], &blob, 2).is_err(), "other passkey cannot open it");
+    assert!(slot_unwrap(&prf, &blob, 3).is_err(), "epoch is bound");
+    assert!(slot_unwrap(&prf[..16], &blob, 2).is_err());
+    assert!(slot_wrap(&prf[..31], &vk, &rs, 2).is_err());
+    // the phrase-wrapped escrow and a passkey slot are different ciphertexts under different keys
+    assert_ne!(blob, escrow_wrap(&rs, &vk, 2).unwrap());
+    assert!(escrow_unwrap(&rs, &blob, 2).is_err());
+}

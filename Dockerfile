@@ -5,9 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rustup target add wasm32-unknown-unknown \
  && curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
 WORKDIR /src
-COPY . .
 # wasm-pack's downloaded wasm-bindgen does not run on every platform: build the exact locked version.
+# (Copying only the lockfile first keeps this slow step cached across source changes.)
+COPY Cargo.lock ./
 RUN cargo install wasm-bindgen-cli --locked --version "$(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | grep version | cut -d'"' -f2)"
+COPY . .
 RUN cd web && npm ci && npm run wasm:ci && npx vite build
 # One binary: the web UI is compiled in, so the UI and server always match.
 RUN cargo build --release --features embed-web -p compendium-server

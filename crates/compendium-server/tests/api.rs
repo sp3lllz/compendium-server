@@ -233,3 +233,34 @@ fn walk(p: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[tokio::test]
+async fn passkey_slots_store_list_delete_and_isolate() {
+    use compendium_protocol::passkey::*;
+    let e = env();
+    let a = new_device(&e, "pat").await;
+    let other = new_device(&e, "someone-else").await;
+    let vk = VaultKey::generate().unwrap();
+    let rs = RecoverySecret::generate().unwrap();
+    let prf = [4u8; 32];
+    let slot = Slot { credential_id: "cred_AbC-123=".into(), rp_id: "passkeys.example.com".into(), epoch: 1, blob: slot_wrap(&prf, &vk, &rs, 1).unwrap() };
+    assert_eq!(call(&e, "PUT", "/v1/slots", Some(&a.token), serde_json::to_vec(&slot).unwrap(), true).await.0, StatusCode::NO_CONTENT);
+    // a new device (enrol token) can fetch it, unwrap with the PRF output, and gets the same keys
+    let enrol = enrol_token(&e, "pat").await;
+    let (s, got): (_, Option<Vec<Slot>>) = jcall(&e, "GET", "/v1/slots", Some(&enrol), &()).await;
+    assert_eq!(s, StatusCode::OK);
+    let got = got.unwrap();
+    assert_eq!(got, vec![slot.clone()]);
+    let (vk2, _) = slot_unwrap(&prf, &got[0].blob, got[0].epoch).unwrap();
+    assert_eq!(vk2.as_bytes(), vk.as_bytes());
+    // other accounts see nothing; enrol tokens cannot write; bad input is refused
+    let (_, none): (_, Option<Vec<Slot>>) = jcall(&e, "GET", "/v1/slots", Some(&other.token), &()).await;
+    assert!(none.unwrap().is_empty());
+    assert_eq!(call(&e, "PUT", "/v1/slots", Some(&enrol), serde_json::to_vec(&slot).unwrap(), true).await.0, StatusCode::UNAUTHORIZED);
+    let bad = Slot { credential_id: "has space".into(), ..slot.clone() };
+    assert_eq!(call(&e, "PUT", "/v1/slots", Some(&a.token), serde_json::to_vec(&bad).unwrap(), true).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&e, "DELETE", "/v1/slots/cred_AbC-123=", Some(&other.token), vec![], false).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&e, "DELETE", "/v1/slots/cred_AbC-123=", Some(&a.token), vec![], false).await.0, StatusCode::NO_CONTENT);
+    let (_, none): (_, Option<Vec<Slot>>) = jcall(&e, "GET", "/v1/slots", Some(&a.token), &()).await;
+    assert!(none.unwrap().is_empty());
+}

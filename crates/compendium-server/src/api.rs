@@ -143,6 +143,8 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/auth/token", post(token))
         .route("/v1/escrow", get(get_escrow))
         .route("/v1/escrow/{epoch}", put(put_escrow))
+        .route("/v1/slots", get(list_slots).put(put_slot))
+        .route("/v1/slots/{credential_id}", delete(delete_slot))
         .route("/v1/changes", get(changes))
         .route("/v1/records/{id}", put(put_record))
         .route("/v1/blobs/{id}", put(put_blob).get(get_blob).head(head_blob).layer(DefaultBodyLimit::max(state.config.max_blob_bytes)))
@@ -236,6 +238,24 @@ async fn put_escrow(State(st): St, h: HeaderMap, Path(epoch): Path<u32>, Json(b)
     if b.epoch != epoch || b.blob.len() > 4096 { return Err(ApiError::bad("invalid escrow")); }
     st.store.put_escrow(&a.account, epoch, &b.blob).map_err(ApiError::db)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_slots(State(st): St, h: HeaderMap) -> Res<Json<Vec<Slot>>> {
+    let a = auth(&st, &h, Scope::Enrol).or_else(|_| auth(&st, &h, Scope::Device))?;
+    Ok(Json(st.store.list_slots(&a.account).map_err(ApiError::db)?))
+}
+
+async fn put_slot(State(st): St, h: HeaderMap, Json(b): Json<Slot>) -> Res<StatusCode> {
+    let a = auth(&st, &h, Scope::Device)?;
+    let ok_id = !b.credential_id.is_empty() && b.credential_id.len() <= 1024 && b.credential_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '=');
+    if !ok_id || b.rp_id.is_empty() || b.rp_id.len() > 253 || b.blob.len() > 512 || b.blob.is_empty() { return Err(ApiError::bad("invalid passkey slot")); }
+    st.store.put_slot(&a.account, &b).map_err(ApiError::db)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_slot(State(st): St, h: HeaderMap, Path(id): Path<String>) -> Res<StatusCode> {
+    let a = auth(&st, &h, Scope::Device)?;
+    if st.store.delete_slot(&a.account, &id).map_err(ApiError::db)? { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError(StatusCode::NOT_FOUND, "no such passkey".into())) }
 }
 
 #[derive(serde::Deserialize)]
