@@ -1,0 +1,24 @@
+# Compendium behind Traefik on your own domain, with Let's Encrypt and Pocket ID sign-in.
+# This shape is exercised end to end by deploy/traefik-test/run.sh.
+services:
+  compendium:
+    image: ghcr.io/sp3lllz/compendium-server:latest
+    restart: unless-stopped
+    volumes: ["./data:/data"]
+    environment:
+      COMPENDIUM_PUBLIC_URL: https://compendium.myhomelab.com      # must match the address in the browser
+      COMPENDIUM_OIDC_ISSUER: https://id.myhomelab.com             # your Pocket ID
+      COMPENDIUM_OIDC_CLIENT_ID: change-me
+      COMPENDIUM_OIDC_CLIENT_SECRET: change-me
+      # COMPENDIUM_ALLOWED_SUBS: your-pocket-id-user-id             # optional allow-list
+      # COMPENDIUM_EXTRA_CA_FILE: /ca.pem                           # only if your IdP uses a private CA
+    networks: [proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.compendium.rule: Host(`compendium.myhomelab.com`)
+      traefik.http.routers.compendium.entrypoints: websecure
+      traefik.http.routers.compendium.tls.certresolver: letsencrypt
+      traefik.http.services.compendium.loadbalancer.server.port: "8080"
+networks:
+  proxy:
+    external: true   # the network your Traefik is attached to

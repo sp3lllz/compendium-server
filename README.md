@@ -10,6 +10,14 @@ Self-hosted, end-to-end encrypted sync server for **Compendium**, a digital comm
 ## Status
 Working and tested: OpenID Connect sign-in (Authorization Code + PKCE, tested against a mock provider including forged tokens), device enrolment and revocation, signature auth, versioned record sync with conflict detection, immutable encrypted blob storage with quotas, escrow storage, change feed and server-sent events. Not yet: the web UI, rate limiting.
 
+## Running behind Traefik on your own domain
+See `deploy/traefik/docker-compose.example.yml`. In Pocket ID create an OIDC client with the callback URL `https://compendium.myhomelab.com/v1/auth/oidc/callback` (PKCE on), and set `COMPENDIUM_PUBLIC_URL` to the same public address. Notes:
+- Serve it over HTTPS: browsers only allow the web app's encryption APIs on secure origins.
+- Traefik only routes containers whose Docker health check is passing, so give it about 30 seconds after a restart.
+- Live updates use server-sent events; Traefik passes these through unbuffered by default.
+- If your identity provider uses a private/homelab CA, mount its certificate and set `COMPENDIUM_EXTRA_CA_FILE`.
+- `deploy/traefik-test/run.sh` builds this whole shape locally (Traefik with a throwaway CA, real Pocket ID, Compendium) and drives it with browsers: sign-in through Pocket ID, vault creation, a second browser, live updates, large photos, device removal, and the phone-app redirect flow.
+
 ## Sign-in (OpenID Connect)
 Works with Pocket ID or any provider that supports Authorization Code + PKCE. Create an OIDC client whose redirect URI is `<COMPENDIUM_PUBLIC_URL>/v1/auth/oidc/callback`, then set:
 
