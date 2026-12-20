@@ -220,3 +220,17 @@ async fn oidc_endpoints_404_when_not_configured() {
     assert_eq!(c.get(format!("{server}/v1/auth/oidc/start?redirect_uri=compendium://auth&code_challenge={}", "a".repeat(43))).send().await.unwrap().status(), 404);
     assert_eq!(c.post(format!("{server}/v1/auth/oidc/exchange")).json(&serde_json::json!({"code":"x","code_verifier":"y"})).send().await.unwrap().status(), 404);
 }
+
+#[test]
+fn redirect_allow_list_and_extension_patterns() {
+    use compendium_server::oidc::redirect_allowed as ok;
+    let allow = vec!["compendium://auth".to_string()];
+    assert!(ok(&allow, "compendium://auth"));
+    assert!(ok(&allow, "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/"));
+    assert!(ok(&allow, "https://a1b2c3.extensions.allizom.org/"));
+    assert!(ok(&allow, "https://abc.chromiumapp.org/callback"));
+    for bad in ["compendium://other", "http://abc.chromiumapp.org/", "https://chromiumapp.org/", "https://evil.com/.chromiumapp.org/",
+                "https://abc.chromiumapp.org.evil.com/", "https://ABC.chromiumapp.org/x?y=1", "https://a.b.chromiumapp.org/", "javascript:alert(1)", "", "https://abc.chromiumapp.org/#f"] {
+        assert!(!ok(&allow, bad), "{bad} must be refused");
+    }
+}

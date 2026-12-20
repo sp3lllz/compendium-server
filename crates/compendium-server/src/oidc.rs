@@ -91,6 +91,22 @@ fn rand_token(n: usize) -> String {
     getrandom::getrandom(&mut b).expect("rng");
     URL_SAFE_NO_PAD.encode(b)
 }
+/// Browser extensions get a per-install redirect URL from the browser, so those hosts are matched by
+/// pattern. The one-time code is useless without the PKCE verifier the extension itself holds.
+pub fn redirect_allowed(allow: &[String], uri: &str) -> bool {
+    if allow.iter().any(|r| r == uri) { return true; }
+    let Ok(u) = url::Url::parse(uri) else { return false };
+    if u.scheme() != "https" || u.query().is_some() || u.fragment().is_some() { return false; }
+    let Some(host) = u.host_str() else { return false };
+    let label_ok = |l: &str| !l.is_empty() && l.len() <= 64 && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    for suffix in [".chromiumapp.org", ".extensions.allizom.org"] {
+        if let Some(id) = host.strip_suffix(suffix) {
+            if label_ok(id) { return true; }
+        }
+    }
+    false
+}
+
 pub fn s256(verifier: &str) -> String { URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())) }
 
 const TTL: Duration = Duration::from_secs(600);
@@ -122,7 +138,7 @@ impl Oidc {
 
     /// Step 1: where to send the user's browser.
     pub async fn start(&self, redirect: &str, client_challenge: &str, client_state: &str) -> Result<String, OidcError> {
-        if !self.cfg.redirect_allow.iter().any(|r| r == redirect) { return Err(OidcError::BadRequest("redirect_uri not allowed")); }
+        if !redirect_allowed(&self.cfg.redirect_allow, redirect) { return Err(OidcError::BadRequest("redirect_uri not allowed")); }
         if client_challenge.len() < 43 || client_challenge.len() > 128 { return Err(OidcError::BadRequest("invalid code_challenge")); }
         if client_state.len() > 256 { return Err(OidcError::BadRequest("state too long")); }
         let d = self.discovery().await?;
