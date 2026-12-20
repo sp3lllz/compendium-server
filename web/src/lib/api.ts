@@ -4,6 +4,7 @@ export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+export interface SlotInfo { credential_id: string; rp_id: string; epoch: number; blob: string }
 export interface Mode { oidc: boolean; dev_insecure: boolean }
 export interface DeviceInfo { id: string; name_enc: string; last_seen: number }
 
@@ -42,6 +43,15 @@ export class Api {
   escrows(token?: string | null): Promise<{ epoch: number; blob: string }[]> { return this.json('GET', '/v1/escrow', { token }); }
   async putEscrow(epoch: number, blob: string): Promise<void> {
     const r = await this.raw('PUT', `/v1/escrow/${epoch}`, { json: { epoch, blob } });
+    if (r.status !== 204) await this.fail(r);
+  }
+  slots(token?: string | null): Promise<SlotInfo[]> { return this.json('GET', '/v1/slots', { token }); }
+  async putSlot(slot: SlotInfo): Promise<void> {
+    const r = await this.raw('PUT', '/v1/slots', { json: slot });
+    if (r.status !== 204) await this.fail(r);
+  }
+  async deleteSlot(credentialId: string): Promise<void> {
+    const r = await this.raw('DELETE', `/v1/slots/${encodeURIComponent(credentialId)}`);
     if (r.status !== 204) await this.fail(r);
   }
   register(enrol: string, publicKey: Uint8Array, nameEnc: Uint8Array): Promise<{ id: string }> {

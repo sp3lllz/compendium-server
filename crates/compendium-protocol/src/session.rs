@@ -74,6 +74,20 @@ impl Session {
         Ok(Session { vault_id: key.vault_id(), key, epoch, device, clock: Hlc { wall_ms: 0, counter: 0, device }, slots: BTreeMap::new() })
     }
 
+    /// Wrap this vault's key under a passkey's PRF output. The phrase is required so the slot can also
+    /// carry the recovery secret (a device joined by passkey can then still show the phrase), and so
+    /// adding a passkey proves the user holds their backup.
+    pub fn passkey_slot(&self, prf: &[u8], phrase: &str) -> Result<Vec<u8>> {
+        let rs = RecoverySecret::from_phrase(phrase)?;
+        crate::passkey::slot_wrap(prf, &self.key, &rs, self.epoch)
+    }
+
+    /// Join an account with a passkey instead of the phrase. Also returns the phrase stored in the slot.
+    pub fn unlock_with_passkey(prf: &[u8], slot: &[u8], epoch: u32) -> Result<(Session, String)> {
+        let (key, rs) = crate::passkey::slot_unwrap(prf, slot, epoch)?;
+        Ok((Self::from_key(key, epoch)?, rs.to_phrase()))
+    }
+
     /// For "remember me": the raw vault key, to be wrapped by the caller.
     pub fn key_bytes(&self) -> [u8; 32] { *self.key.as_bytes() }
     pub fn vault_id(&self) -> &str { &self.vault_id }

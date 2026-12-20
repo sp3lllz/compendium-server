@@ -1,4 +1,5 @@
-import { Api, HttpError } from './api';
+import { Api, HttpError, type SlotInfo } from './api';
+import { createPasskey, getSecret, passkeysSupported, PasskeyError, rpId } from './passkey';
 import { kvDel, kvGet, kvSet } from './db';
 import { b64url, fromB64, newDeviceKeys, pkceChallenge, publicRaw, randomVerifier, recallKey, rememberKey, toB64, type Remembered } from './crypto';
 import { Sync } from './sync';
@@ -25,6 +26,9 @@ class AppState {
   syncing = $state(false);
   lastSync = $state<number | null>(null);
   newPhrase = $state('');       // shown once while creating a vault
+  /** Passkeys on this account that work on this domain. */
+  passkeys = $state<SlotInfo[]>([]);
+  canPasskey = passkeysSupported();
 
   private api = new Api();
   private session: Session | null = null;
@@ -74,6 +78,7 @@ class AppState {
       }
       const escrows = await this.api.escrows();
       this.escrow = escrows[0] ?? null;
+      await this.loadPasskeys();
       const remembered = await kvGet<Remembered>('remember');
       if (remembered && this.escrow) {
         try {
@@ -119,7 +124,7 @@ class AppState {
   private async afterEnrol() {
     const escrows = await this.api.escrows(this.enrolToken);
     this.escrow = escrows[0] ?? null;
-    if (this.escrow) { this.phase = 'phrase'; return; }
+    if (this.escrow) { await this.loadPasskeys(this.enrolToken); this.phase = 'phrase'; return; }
     this.pendingVault = Session.newVault();
     this.newPhrase = this.pendingVault.phrase;
     this.phase = 'create';
@@ -146,6 +151,46 @@ class AppState {
       if (remember) await this.remember();
       await this.enter();
     } catch (e) { this.session = null; this.fail(e); } finally { this.busy = false; }
+  }
+
+  async loadPasskeys(token?: string | null) {
+    if (!this.canPasskey) { this.passkeys = []; return; }
+    try { this.passkeys = (await this.api.slots(token)).filter((p) => p.rp_id === rpId()); } catch { this.passkeys = []; }
+  }
+
+  /** Unlock (or join, from a new browser) with a passkey instead of the phrase. */
+  async unlockWithPasskey(remember: boolean) {
+    this.busy = true; this.error = '';
+    try {
+      const slots = this.passkeys;
+      if (!slots.length) throw new PasskeyError('No passkey is set up for this account on this address.');
+      const got = await getSecret(slots.map((p) => p.credential_id), Session.passkeySalt());
+      const slot = slots.find((p) => p.credential_id === got.id) ?? slots[0];
+      this.session = Session.unlockWithPasskey(got.secret, fromB64(slot.blob), slot.epoch);
+      if (this.phase === 'phrase') await this.registerDevice();
+      if (remember) await this.remember();
+      await this.enter();
+    } catch (e) { this.session = null; this.fail(e); } finally { this.busy = false; }
+  }
+
+  /** Adds a passkey. Asking for the phrase proves the user holds their backup, and lets the slot carry it. */
+  async addPasskey(phrase: string): Promise<boolean> {
+    this.busy = true; this.error = '';
+    try {
+      // The phrase must be this account's own, or the slot would carry the wrong backup.
+      const esc = (await this.api.escrows())[0];
+      if (!esc) throw new Error('No vault found on this account.');
+      try { Session.unlock(phrase, fromB64(esc.blob), esc.epoch).free(); } catch { throw new Error('That recovery phrase does not match this account.'); }
+      const created = await createPasskey(Session.passkeySalt(), 'Compendium');
+      const slot: SlotInfo = { credential_id: created.id, rp_id: rpId(), epoch: this.session!.epoch(), blob: toB64(this.session!.passkeySlot(created.secret, phrase)) };
+      await this.api.putSlot(slot);
+      await this.loadPasskeys();
+      return true;
+    } catch (e) { this.fail(e); return false; } finally { this.busy = false; }
+  }
+
+  async removePasskey(id: string) {
+    try { await this.api.deleteSlot(id); await this.loadPasskeys(); } catch (e) { this.fail(e); }
   }
 
   async createVault(confirm: string, remember: boolean) {

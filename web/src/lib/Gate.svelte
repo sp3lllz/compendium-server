@@ -16,7 +16,11 @@
       {app.mode?.dev_insecure && !app.mode?.oidc ? 'Sign in (development server)' : 'Sign in'}
     </button>
   {:else if app.phase === 'phrase' || app.phase === 'unlock'}
-    <h2>{app.phase === 'phrase' ? 'Enter your recovery phrase' : 'Unlock your notebook'}</h2>
+    <h2>{app.phase === 'phrase' ? 'Unlock your notebook' : 'Unlock your notebook'}</h2>
+    {#if app.passkeys.length}
+      <button class="primary" data-testid="unlock-passkey" disabled={app.busy} onclick={() => app.unlockWithPasskey(remember)}>Unlock with passkey</button>
+      <p class="muted small">Or type your recovery phrase:</p>
+    {/if}
     <p class="muted">Type the 24 words you saved when you turned on sync. They never leave this browser.</p>
     <textarea data-testid="phrase" rows="4" bind:value={phrase} autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="word1 word2 word3 …"></textarea>
     <label class="check"><input type="checkbox" bind:checked={remember} data-testid="remember" /> Stay unlocked on this browser</label>

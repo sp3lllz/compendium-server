@@ -195,3 +195,61 @@ test('security headers are set on the app', async ({ request }) => {
   expect(spa.status()).toBe(200);
   expect(await spa.text()).toContain('<div id="app">');
 });
+
+// Passkeys need a real hostname as the relying-party id (browsers reject IP addresses), hence localhost.
+const LOCAL = 'http://localhost:18100';
+
+async function addVirtualPasskeyDevice(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true } as never,
+  });
+  return { cdp, authenticatorId };
+}
+
+test('passkey: add one, then a brand-new browser unlocks with it and no phrase', async ({ browser }) => {
+  const c1 = await browser.newContext();
+  const p1 = await c1.newPage();
+  const auth1 = await addVirtualPasskeyDevice(p1);
+  await p1.goto(`${LOCAL}/?dev_account=pk-acct`);
+  await p1.getByTestId('sign-in').click();
+  const phrase = (await p1.getByTestId('new-phrase').innerText()).trim();
+  const w = phraseWords(phrase);
+  await p1.getByTestId('confirm-words').fill(`${w[3]} ${w[11]} ${w[19]}`);
+  await p1.getByTestId('create-vault').click();
+  await addNote(p1, 'Locked away', 'only a passkey holder can read this');
+  await expect(p1.getByText('Synced')).toBeVisible();
+
+  await p1.getByTestId('devices-button').click();
+  await p1.getByTestId('add-passkey').click();
+  await p1.getByTestId('passkey-phrase').fill('abandon '.repeat(23) + 'art');   // not this account's phrase
+  await p1.getByTestId('passkey-create').click();
+  await expect(p1.getByTestId('error')).toBeVisible();      // a wrong phrase is refused, no slot stored
+  await expect(p1.getByTestId('passkey-list').locator('li')).toHaveCount(0);
+  await p1.getByTestId('passkey-phrase').fill(phrase);
+  await p1.getByTestId('passkey-create').click();
+  await expect(p1.getByTestId('passkey-list').locator('li')).toHaveCount(1);
+
+  // A brand-new browser profile that has the same passkey (as a synced iCloud / 1Password passkey would):
+  // wipe this browser's stored device so the app sees it as a fresh install, keeping the authenticator.
+  await p1.evaluate(async () => { for (const d of await indexedDB.databases()) indexedDB.deleteDatabase(d.name!); localStorage.clear(); sessionStorage.clear(); });
+  await p1.goto(`${LOCAL}/?dev_account=pk-acct`);
+  await p1.getByTestId('sign-in').click();
+  await p1.getByTestId('unlock-passkey').click();
+  await expect(p1.getByTestId('entry-list')).toContainText('Locked away', { timeout: 20_000 });
+  await p1.getByTestId('devices-button').click();
+  await expect(p1.getByTestId('device-list').locator('li')).toHaveCount(2);   // old registration + this new one
+
+  // a different passkey (no slot on the account) cannot unlock it
+  const c3 = await browser.newContext();
+  const p3 = await c3.newPage();
+  await addVirtualPasskeyDevice(p3);
+  await p3.goto(`${LOCAL}/?dev_account=pk-acct`);
+  await p3.getByTestId('sign-in').click();
+  await p3.getByTestId('unlock-passkey').click();
+  await expect(p3.getByTestId('error').first()).toBeVisible();
+  await expect(p3.getByTestId('entry-list')).toHaveCount(0);
+
+  await c1.close(); await c3.close();
+});

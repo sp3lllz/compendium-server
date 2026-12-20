@@ -31,6 +31,21 @@ impl Session {
         session::Session::from_key(compendium_protocol::keys::VaultKey::from_bytes(k), epoch).map(Session).map_err(err)
     }
 
+    /// The salt every client gives the passkey's PRF extension.
+    #[wasm_bindgen(js_name = passkeySalt)]
+    pub fn passkey_salt() -> Vec<u8> { compendium_protocol::passkey::PRF_SALT.to_vec() }
+
+    #[wasm_bindgen(js_name = passkeySlot)]
+    pub fn passkey_slot(&self, prf: &[u8], phrase: &str) -> Result<Vec<u8>, JsError> {
+        self.0.passkey_slot(prf, phrase).map_err(|_| JsError::new("That recovery phrase is not valid."))
+    }
+
+    /// Unlock with a passkey's PRF output and a slot from `GET /v1/slots`.
+    #[wasm_bindgen(js_name = unlockWithPasskey)]
+    pub fn unlock_with_passkey(prf: &[u8], slot: &[u8], epoch: u32) -> Result<Session, JsError> {
+        session::Session::unlock_with_passkey(prf, slot, epoch).map(|(s, _)| Session(s)).map_err(|_| JsError::new("That passkey does not unlock this account."))
+    }
+
     #[wasm_bindgen(js_name = keyBytes)]
     pub fn key_bytes(&self) -> Vec<u8> { self.0.key_bytes().to_vec() }
     pub fn epoch(&self) -> u32 { self.0.epoch() }
