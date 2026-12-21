@@ -121,9 +121,9 @@ fn device_signatures() {
 fn entry_model_roundtrip_and_validation() {
     use compendium_protocol::entry::*;
     let h = |w| compendium_protocol::merge::Hlc { wall_ms: w, counter: 0, device: u64::MAX };
-    let mut p = new_payload(&NewEntry { kind: "quote".into(), body: "hi".into(), tags: vec!["#B".into(), "a".into(), "b".into()], ..Default::default() }, h(10)).unwrap();
+    let mut p = new_payload(&NewEntry { kind: "reminder".into(), due_ms: Some(5), body: "hi".into(), tags: vec!["#B".into(), "a".into(), "b".into()], ..Default::default() }, h(10)).unwrap();
     let v = EntryView::from_payload("x", &p);
-    assert_eq!((v.kind.as_str(), v.body.as_str(), v.tags.clone(), v.created_ms, v.modified_ms), ("quote", "hi", vec!["a".to_string(), "b".into()], 10, 10));
+    assert_eq!((v.kind.as_str(), v.body.as_str(), v.tags.clone(), v.created_ms, v.modified_ms), ("reminder", "hi", vec!["a".to_string(), "b".into()], 10, 10));
     apply_patch(&mut p, &EntryPatch { title: Some("T".into()), body: Some("hi".into()), ..Default::default() }, h(20)).unwrap();
     let v = EntryView::from_payload("x", &p);
     assert_eq!((v.title.as_str(), v.modified_ms), ("T", 20));

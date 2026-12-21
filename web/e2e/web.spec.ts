@@ -52,8 +52,8 @@ test('create vault, write, preview, search, organise, reload and unlock', async 
   await page.getByTestId('create').click();
 
   await page.getByTestId('new-entry').click();
-  await page.getByTestId('kind-quote').click();
-  await page.getByTestId('new-quote').fill('Not all those who wander are lost');
+  await page.getByTestId('kind-note').click();
+  await page.getByTestId('new-title').fill('Not all those who wander are lost');
   await page.getByTestId('create').click();
 
   const list = page.getByTestId('entry-list');
@@ -130,8 +130,8 @@ test('two browsers sync, devices are listed with decrypted names, removal locks 
 
   // live update: p1 creates, p2 sees it without reloading
   await p1.getByTestId('new-entry').click();
-  await p1.getByTestId('kind-quote').click();
-  await p1.getByTestId('new-quote').fill('Live quote');
+  await p1.getByTestId('kind-note').click();
+  await p1.getByTestId('new-title').fill('Live quote');
   await p1.getByTestId('create').click();
   await expect(p2.getByTestId('entry-list')).toContainText('Live quote', { timeout: 15_000 });
 

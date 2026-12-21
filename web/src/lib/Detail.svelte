@@ -51,11 +51,6 @@
     {#if snapshot !== null}<iframe title="Saved page" sandbox="" srcdoc={snapshot} class="snapshot"></iframe>{/if}
     <label>Notes <textarea rows="5" bind:value={body} oninput={() => save({ body })}></textarea></label>
 
-  {:else if entry.kind === 'quote'}
-    <label>Quote <textarea rows="6" data-testid="quote-text" bind:value={body} oninput={() => save({ body })}></textarea></label>
-    <label>Who said it <input bind:value={attribution} oninput={() => save({ attribution })} /></label>
-    <label>Address <input bind:value={url} oninput={() => save({ url })} /></label>
-
   {:else if entry.kind === 'photo'}
     {#if entry.blob_id}<Thumb id={entry.blob_id} large />{/if}
     <label>Caption <input bind:value={description} oninput={() => save({ description })} /></label>

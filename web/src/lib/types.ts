@@ -1,4 +1,4 @@
-export type Kind = 'note' | 'link' | 'quote' | 'photo' | 'reminder';
+export type Kind = 'note' | 'link' | 'photo' | 'reminder';
 
 export interface Entry {
   id: string;
@@ -24,4 +24,4 @@ export interface Entry {
 export type Patch = Partial<Pick<Entry, 'title' | 'body' | 'url' | 'attribution' | 'tags' | 'pinned' | 'archived' | 'description' | 'done' | 'repeat_rule' | 'blob_id' | 'thumb_id' | 'snapshot_id'>> & { due_ms?: number };
 
 export interface DeviceRow { id: string; name: string; lastSeen: number; mine: boolean }
-export type Filter = 'all' | 'note' | 'link' | 'quote' | 'photo' | 'reminder' | 'pinned' | 'archive' | { tag: string };
+export type Filter = 'all' | 'note' | 'link' | 'photo' | 'reminder' | 'pinned' | 'archive' | { tag: string };

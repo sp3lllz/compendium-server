@@ -1,11 +1,11 @@
-//! The entry data model: how a decrypted record payload maps to a note, link, quote, photo or
+//! The entry data model: how a decrypted record payload maps to a note, link, photo or
 //! reminder. This is part of the protocol so every client reads and writes records the same way.
 use crate::merge::{Hlc, Payload};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const KINDS: [&str; 5] = ["note", "link", "quote", "photo", "reminder"];
+pub const KINDS: [&str; 4] = ["note", "link", "photo", "reminder"];
 pub const REPEATS: [&str; 5] = ["", "daily", "weekly", "monthly", "yearly"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

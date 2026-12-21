@@ -1,10 +1,9 @@
 <script lang="ts">
   import { app } from './app.svelte';
   let { onclose }: { onclose: () => void } = $props();
-  let kind = $state<'note' | 'link' | 'quote' | 'reminder'>('note');
+  let kind = $state<'note' | 'link' | 'reminder'>('note');
   let url = $state('');
   let text = $state('');
-  let who = $state('');
   let due = $state('');
   let err = $state('');
 
@@ -22,9 +21,6 @@
       const u = normalise(url);
       if (!u) { err = "That doesn't look like a web address."; return; }
       app.create({ kind: 'link', url: u, title: new URL(u).host });
-    } else if (kind === 'quote') {
-      if (!text.trim()) { err = 'Type the quote first.'; return; }
-      app.create({ kind: 'quote', body: text.trim(), attribution: who.trim() });
     } else {
       const t = new Date(due).getTime();
       if (!text.trim() || Number.isNaN(t)) { err = 'A reminder needs a title and a time.'; return; }
@@ -43,7 +39,7 @@
   <form class="dialog" role="dialog" aria-modal="true" aria-label="New entry" onsubmit={submit} onclick={(e) => e.stopPropagation()}>
     <h2>New entry</h2>
     <div class="seg">
-      {#each ['note', 'link', 'quote', 'reminder'] as k}
+      {#each ['note', 'link', 'reminder'] as k}
         <button type="button" class:on={kind === k} data-testid={`kind-${k}`} onclick={() => { kind = k as typeof kind; err = ''; }}>{k[0].toUpperCase() + k.slice(1)}</button>
       {/each}
     </div>
@@ -52,9 +48,6 @@
     {:else if kind === 'link'}
       <label>Web address <input data-testid="new-url" bind:value={url} placeholder="example.com/page" autocapitalize="off" /></label>
       <p class="muted small">The web app saves the address only. Titles and offline copies are fetched by the phone apps.</p>
-    {:else if kind === 'quote'}
-      <label>Quote <textarea data-testid="new-quote" rows="4" bind:value={text}></textarea></label>
-      <label>Who said it <input bind:value={who} /></label>
     {:else}
       <label>What to remember <input bind:value={text} /></label>
       <label>When <input type="datetime-local" bind:value={due} /></label>

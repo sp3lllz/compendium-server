@@ -3,9 +3,8 @@
   import type { Entry } from './types';
   import Thumb from './Thumb.svelte';
 
-  const icon = { note: '📝', link: '🔗', quote: '❝', photo: '🖼', reminder: '🔔' } as const;
+  const icon = { note: '📝', link: '🔗', photo: '🖼', reminder: '🔔' } as const;
   function heading(e: Entry): string {
-    if (e.kind === 'quote') return `“${e.body.slice(0, 80)}”`;
     if (e.kind === 'photo') return e.description || 'Photo';
     if (e.kind === 'link') return e.title || e.url;
     if (e.title) return e.title;
@@ -13,7 +12,6 @@
   }
   function sub(e: Entry): string {
     if (e.kind === 'link') { try { return new URL(e.url).host; } catch { return e.url; } }
-    if (e.kind === 'quote') return e.attribution;
     if (e.kind === 'reminder') return e.done ? 'Done' : e.due_ms ? new Date(e.due_ms).toLocaleString() : '';
     if (e.kind === 'note') return e.body.split('\n').filter((l) => l.trim()).slice(e.title ? 0 : 1, e.title ? 2 : 3).join(' ');
     return '';

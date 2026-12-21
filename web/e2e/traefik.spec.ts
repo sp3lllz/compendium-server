@@ -78,8 +78,8 @@ test('sign in with Pocket ID, create a vault, sync and live-update a second brow
 
   // server-sent events must pass through the proxy unbuffered
   await p1.getByTestId('new-entry').click();
-  await p1.getByTestId('kind-quote').click();
-  await p1.getByTestId('new-quote').fill('Live through the proxy');
+  await p1.getByTestId('kind-note').click();
+  await p1.getByTestId('new-title').fill('Live through the proxy');
   await p1.getByTestId('create').click();
   await expect(p2.getByTestId('entry-list')).toContainText('Live through the proxy', { timeout: 15_000 });
 

@@ -8,7 +8,7 @@
 
   let adding = $state(false);
   const nav: { label: string; f: Filter }[] = [
-    { label: 'All', f: 'all' }, { label: 'Notes', f: 'note' }, { label: 'Links', f: 'link' }, { label: 'Quotes', f: 'quote' },
+    { label: 'All', f: 'all' }, { label: 'Notes', f: 'note' }, { label: 'Links', f: 'link' },
     { label: 'Photos', f: 'photo' }, { label: 'Reminders', f: 'reminder' }, { label: 'Pinned', f: 'pinned' }, { label: 'Archive', f: 'archive' },
   ];
   const same = (a: Filter, b: Filter) => JSON.stringify(a) === JSON.stringify(b);

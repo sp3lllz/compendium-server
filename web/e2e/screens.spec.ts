@@ -15,8 +15,8 @@ test('screenshots', async ({ page }) => {
     await page.getByTestId('new-entry').click(); await page.getByTestId('new-title').fill(t); await page.getByTestId('create').click();
     await page.getByTestId('note-body').click(); await page.keyboard.type(b);
   }
-  await page.getByTestId('new-entry').click(); await page.getByTestId('kind-quote').click();
-  await page.getByTestId('new-quote').fill('Not all those who wander are lost'); await page.getByTestId('create').click();
+  await page.getByTestId('new-entry').click(); await page.getByTestId('kind-note').click();
+  await page.getByTestId('new-title').fill('Not all those who wander are lost'); await page.getByTestId('create').click();
   await page.getByTestId('entry-list').locator('li').filter({ hasText: 'Bristol' }).click();
   await page.screenshot({ path: `${process.env.SCREENS}/main.png` });
   await page.getByTestId('devices-button').click();
