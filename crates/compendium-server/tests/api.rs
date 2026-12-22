@@ -264,3 +264,14 @@ async fn passkey_slots_store_list_delete_and_isolate() {
     let (_, none): (_, Option<Vec<Slot>>) = jcall(&e, "GET", "/v1/slots", Some(&a.token), &()).await;
     assert!(none.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn unknown_api_paths_are_404_not_the_web_app() {
+    let e = env();
+    for (m, u) in [("GET", "/v1/nope"), ("POST", "/v1/records"), ("GET", "/v1/a/b/c")] {
+        let (s, _) = call(&e, m, u, None, vec![], false).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{m} {u}");
+    }
+    let (s, _) = call(&e, "GET", "/healthz", None, vec![], false).await;
+    assert_eq!(s, StatusCode::OK);
+}

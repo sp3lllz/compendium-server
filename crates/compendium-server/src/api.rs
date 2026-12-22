@@ -149,6 +149,8 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/records/{id}", put(put_record))
         .route("/v1/blobs/{id}", put(put_blob).get(get_blob).head(head_blob).layer(DefaultBodyLimit::max(state.config.max_blob_bytes)))
         .route("/v1/events", get(events))
+        // Unknown API paths are a 404, never the web app's index.html.
+        .route("/v1/{*rest}", axum::routing::any(|| async { StatusCode::NOT_FOUND }))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(state);
     if web.is_some() || embedded {
