@@ -68,3 +68,8 @@ label.check input { width: auto; margin: 0; }
 .toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: var(--danger); color: var(--bg); padding: .6rem 1rem; border-radius: 8px; z-index: 20; }
 .toast button { background: transparent; border: 0; color: inherit; }
 @media (max-width: 860px) { .layout { grid-template-columns: 1fr; height: auto; } .sidebar { flex-direction: row; flex-wrap: wrap; } .detail, .list { border: 0; } }
+fieldset.place { border: 1px solid var(--border, #8884); border-radius: 8px; margin: .8rem 0 0; padding: .5rem .8rem .8rem; }
+fieldset.place legend { padding: 0 .3rem; }
+fieldset.place .row { margin-top: .4rem; }
+fieldset.place .row label { flex: 1; }
+.urgent { font-size: .85em; }

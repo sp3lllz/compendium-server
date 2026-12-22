@@ -12,7 +12,13 @@
   }
   function sub(e: Entry): string {
     if (e.kind === 'link') { try { return new URL(e.url).host; } catch { return e.url; } }
-    if (e.kind === 'reminder') return e.done ? 'Done' : e.due_ms ? new Date(e.due_ms).toLocaleString() : '';
+    if (e.kind === 'reminder') {
+      if (e.done) return 'Done';
+      const parts: string[] = [];
+      if (e.due_ms) parts.push(new Date(e.due_ms).toLocaleString());
+      if (e.location_trigger) parts.push(`${e.location_trigger === 'leave' ? 'Leaving' : 'Arriving at'} ${e.location_name || 'place'}`);
+      return parts.join(' · ');
+    }
     if (e.kind === 'note') return e.body.split('\n').filter((l) => l.trim()).slice(e.title ? 0 : 1, e.title ? 2 : 3).join(' ');
     return '';
   }
@@ -24,7 +30,7 @@
       <button class="entry" class:selected={app.selectedId === e.id} onclick={() => (app.selectedId = e.id)}>
         {#if e.thumb_id}<Thumb id={e.thumb_id} />{:else}<span class="kind" aria-hidden="true">{icon[e.kind]}</span>{/if}
         <span class="text">
-          <span class="title" class:done={e.kind === 'reminder' && e.done}>{#if e.pinned}📌 {/if}{heading(e)}</span>
+          <span class="title" class:done={e.kind === 'reminder' && e.done}>{#if e.pinned}📌 {/if}{#if e.urgent && !e.done}<span class="urgent" title="Urgent">❗</span> {/if}{heading(e)}</span>
           {#if sub(e)}<span class="sub">{sub(e)}</span>{/if}
           {#if e.tags.length}<span class="tags">{e.tags.map((t) => '#' + t).join(' ')}</span>{/if}
         </span>

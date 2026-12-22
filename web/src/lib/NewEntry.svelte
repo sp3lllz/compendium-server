@@ -1,10 +1,14 @@
 <script lang="ts">
   import { app } from './app.svelte';
+  import PlaceFields from './PlaceFields.svelte';
+  import { parsePlace, type Place } from './place';
   let { onclose }: { onclose: () => void } = $props();
   let kind = $state<'note' | 'link' | 'reminder'>('note');
   let url = $state('');
   let text = $state('');
   let due = $state('');
+  let urgent = $state(false);
+  let place = $state<Place>({ trigger: '', name: '', lat: '', lon: '', radius: '200' });
   let err = $state('');
 
   function normalise(s: string): string | null {
@@ -22,9 +26,18 @@
       if (!u) { err = "That doesn't look like a web address."; return; }
       app.create({ kind: 'link', url: u, title: new URL(u).host });
     } else {
-      const t = new Date(due).getTime();
-      if (!text.trim() || Number.isNaN(t)) { err = 'A reminder needs a title and a time.'; return; }
-      app.create({ kind: 'reminder', title: text.trim(), due_ms: t });
+      const t = due ? new Date(due).getTime() : null;
+      if (!text.trim()) { err = 'A reminder needs a title.'; return; }
+      if (t !== null && Number.isNaN(t)) { err = 'That time is not valid.'; return; }
+      const fields: Record<string, unknown> = { kind: 'reminder', title: text.trim(), urgent };
+      if (t !== null) fields.due_ms = t;
+      if (place.trigger) {
+        const r = parsePlace(place);
+        if (typeof r === 'string') { err = r; return; }
+        Object.assign(fields, { location_trigger: place.trigger, location_name: place.name.trim(), ...r });
+      }
+      if (t === null && !place.trigger) { err = 'Pick a time, a place or both.'; return; }
+      app.create(fields);
     }
     onclose();
   }
@@ -49,8 +62,10 @@
       <label>Web address <input data-testid="new-url" bind:value={url} placeholder="example.com/page" autocapitalize="off" /></label>
       <p class="muted small">The web app saves the address only. Titles and offline copies are fetched by the phone apps.</p>
     {:else}
-      <label>What to remember <input bind:value={text} /></label>
-      <label>When <input type="datetime-local" bind:value={due} /></label>
+      <label>What to remember <input data-testid="new-reminder" bind:value={text} /></label>
+      <label>When <input type="datetime-local" data-testid="new-due" bind:value={due} /></label>
+      <label class="check"><input type="checkbox" data-testid="new-urgent" bind:checked={urgent} /> Urgent</label>
+      <PlaceFields bind:place />
     {/if}
     {#if err}<p class="error" role="alert">{err}</p>{/if}
     <div class="row">

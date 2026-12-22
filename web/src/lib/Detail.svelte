@@ -4,6 +4,8 @@
   import MarkdownEditor from './MarkdownEditor.svelte';
   import Markdown from './Markdown.svelte';
   import Thumb from './Thumb.svelte';
+  import PlaceFields from './PlaceFields.svelte';
+  import { parsePlace, type Place } from './place';
 
   let { entry }: { entry: Entry } = $props();
   // Local drafts so typing is never overwritten by a sync that lands mid-edit.
@@ -13,6 +15,15 @@
   let attribution = $state(entry.attribution);
   let description = $state(entry.description);
   let tags = $state(entry.tags.join(', '));
+  let place = $state<Place>({
+    trigger: entry.location_trigger, name: entry.location_name,
+    lat: entry.latitude === null ? '' : String(entry.latitude), lon: entry.longitude === null ? '' : String(entry.longitude), radius: String(entry.radius_m),
+  });
+  function savePlace() {
+    if (!place.trigger) { if (entry.location_trigger) app.update(entry.id, { location_trigger: '' }, true); return; }
+    const r = parsePlace(place);
+    if (typeof r !== 'string') app.update(entry.id, { location_trigger: place.trigger, location_name: place.name.trim(), ...r });
+  }
   let preview = $state(false);
   let snapshot = $state<string | null>(null);
 
@@ -57,7 +68,12 @@
 
   {:else if entry.kind === 'reminder'}
     <input class="title-input" placeholder="What to remember" aria-label="Title" bind:value={title} oninput={() => save({ title })} />
-    <label>When <input type="datetime-local" value={toLocal(entry.due_ms)} onchange={(e) => { const t = new Date(e.currentTarget.value).getTime(); if (!Number.isNaN(t)) app.update(entry.id, { due_ms: t }); }} /></label>
+    <label>When <input type="datetime-local" data-testid="due" value={toLocal(entry.due_ms)} onchange={(e) => {
+      if (e.currentTarget.value === '') { if (entry.location_trigger) app.update(entry.id, { clear_due: true }, true); return; }
+      const t = new Date(e.currentTarget.value).getTime(); if (!Number.isNaN(t)) app.update(entry.id, { due_ms: t });
+    }} /></label>
+    <label class="check"><input type="checkbox" data-testid="urgent" checked={entry.urgent} onchange={(e) => app.update(entry.id, { urgent: e.currentTarget.checked }, true)} /> Urgent</label>
+    <PlaceFields bind:place onchange={savePlace} />
     <label>Repeat
       <select value={entry.repeat_rule} onchange={(e) => app.update(entry.id, { repeat_rule: e.currentTarget.value }, true)}>
         <option value="">Never</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option>

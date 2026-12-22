@@ -253,3 +253,52 @@ test('passkey: add one, then a brand-new browser unlocks with it and no phrase',
 
   await c1.close(); await c3.close();
 });
+
+test('reminders: time, urgent flag and a place with typed coordinates sync to a second browser', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const phrase = await createVault(page, 'rich-rem');
+
+  // time + urgent
+  await page.getByTestId('new-entry').click();
+  await page.getByTestId('kind-reminder').click();
+  await page.getByTestId('new-reminder').fill('Call the plumber');
+  await page.getByTestId('new-due').fill('2031-05-04T09:30');
+  await page.getByTestId('new-urgent').check();
+  await page.getByTestId('create').click();
+  await expect(page.getByTestId('entry-list')).toContainText('Call the plumber');
+  await expect(page.getByTestId('urgent')).toBeChecked();
+  await expect(page.getByTestId('due')).toHaveValue('2031-05-04T09:30');
+
+  // a place-only reminder; bad coordinates are refused with a message
+  await page.getByTestId('new-entry').click();
+  await page.getByTestId('kind-reminder').click();
+  const dlg = page.getByRole('dialog');
+  await page.getByTestId('new-reminder').fill('Buy milk');
+  await dlg.getByTestId('place-trigger').selectOption('arrive');
+  await dlg.getByTestId('place-name').fill('Corner shop');
+  await dlg.getByTestId('place-lat').fill('95');
+  await dlg.getByTestId('place-lon').fill('-2.58');
+  await page.getByTestId('create').click();
+  await expect(dlg.getByTestId('place-error')).toBeVisible();
+  await dlg.getByTestId('place-lat').fill('51.4545');
+  await dlg.getByTestId('place-radius').fill('300');
+  await page.getByTestId('create').click();
+  await expect(page.getByTestId('entry-list')).toContainText('Arriving at Corner shop');
+
+  // edit the place in the detail pane: switch to leave
+  await page.getByRole('article').getByTestId('place-trigger').selectOption('leave');
+  await expect(page.getByTestId('entry-list')).toContainText('Leaving Corner shop');
+  await expect(page.getByText('Synced')).toBeVisible();
+
+  // a second browser sees the same fields, decrypted
+  const ctx2 = await browser.newContext();
+  const p2 = await join(ctx2, phrase, 'rich-rem');
+  await expect(p2.getByTestId('entry-list')).toContainText('Leaving Corner shop');
+  await p2.getByText('Buy milk').click();
+  await expect(p2.getByTestId('place-lat')).toHaveValue('51.4545');
+  await expect(p2.getByTestId('place-radius')).toHaveValue('300');
+  await p2.getByText('Call the plumber').click();
+  await expect(p2.getByTestId('urgent')).toBeChecked();
+  await ctx.close(); await ctx2.close();
+});
