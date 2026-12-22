@@ -29,7 +29,7 @@
     <div class="row">
       <label>Latitude <input data-testid="place-lat" inputmode="decimal" bind:value={place.lat} oninput={check} /></label>
       <label>Longitude <input data-testid="place-lon" inputmode="decimal" bind:value={place.lon} oninput={check} /></label>
-      <label>Radius (m) <input data-testid="place-radius" inputmode="numeric" bind:value={place.radius} oninput={check} /></label>
+      <label>Radius <input placeholder="m" data-testid="place-radius" inputmode="numeric" bind:value={place.radius} oninput={check} /></label>
     </div>
     <button type="button" onclick={here}>Use my location</button>
     {#if err}<p class="error" role="alert" data-testid="place-error">{err}</p>{/if}
